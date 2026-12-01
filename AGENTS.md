@@ -117,7 +117,7 @@ screen, mouse or keyboard: drive the real popover headlessly.
   (`~/.local/state/twin/capture-<pid>.sock`) also takes `ui …` lines that do
   what a pointer would in a locked VM: `ui captures`, `ui settings`, `ui
   close`, `ui target <t>`, `ui pick [<phone>]`, `ui pause`, `ui touch <phone>
-  <x> <y> down|up`, `ui error`, `ui trim`, `ui trim-save <from> <to>` and `ui
+  <x> <y> down|up`, `ui error`, `ui trim`, `ui trim-save <from> <to>`, `ui quit` and `ui
   state` (send with `echo 'ui captures' | nc -U <socket>`). Open every menu
   and toast this way and check each window sits on the screen.
 - `dmb-hid` talks to private CoreDevice services pinned to one idevice commit;

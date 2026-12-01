@@ -28,7 +28,8 @@ final class CaptureBar: NSObject, NSMenuDelegate {
 
     private let panel: NSPanel
     private let content: NSView
-    private let tint = NSView()
+    private let glass: NSView
+    private let tint = TintOverlay(cornerRadius: barRadius)
     private let toast: SavedToast
     private let ring = CaptureRing()
 
@@ -48,6 +49,7 @@ final class CaptureBar: NSObject, NSMenuDelegate {
     private let stop = BarButton(symbol: "stop.fill", title: "", tooltip: "Stop recording and save ⌘R")
 
     private var shown = false
+    private var tinted = false
     private var timer: Timer?
     private var clockTimer: Timer?
     private var menuOpen = false
@@ -59,16 +61,20 @@ final class CaptureBar: NSObject, NSMenuDelegate {
         self.capturer = capturer
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: barHeight),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        let glass = makeGlass(cornerRadius: barRadius)
-        content = glass.content
+        let made = makeGlass(cornerRadius: barRadius)
+        glass = made.container
+        content = made.content
         toast = SavedToast()
         super.init()
         configure(panel)
         let root = NSView(frame: panel.contentLayoutRect)
         root.wantsLayer = true
-        glass.container.frame = root.bounds
-        glass.container.autoresizingMask = [.width, .height]
-        root.addSubview(glass.container)
+        glass.frame = root.bounds
+        glass.autoresizingMask = [.width, .height]
+        root.addSubview(glass)
+        tint.frame = root.bounds
+        tint.autoresizingMask = [.width, .height]
+        root.addSubview(tint)
         panel.contentView = root
         content.frame = root.bounds
         build()
@@ -108,13 +114,6 @@ final class CaptureBar: NSObject, NSMenuDelegate {
     }
 
     private func build() {
-        tint.wantsLayer = true
-        tint.layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.16).cgColor
-        tint.isHidden = true
-        tint.frame = content.bounds
-        tint.autoresizingMask = [.width, .height]
-        content.addSubview(tint)
-
         track.wantsLayer = true
         track.layer?.cornerRadius = 10
         track.layer?.cornerCurve = .continuous
@@ -228,7 +227,10 @@ final class CaptureBar: NSObject, NSMenuDelegate {
 
     private func refresh() {
         let recording = capturer.isRecording
-        tint.isHidden = !recording
+        if recording != tinted {
+            tinted = recording
+            tint.color = recording ? NSColor.systemRed.withAlphaComponent(0.13) : nil
+        }
         let sides = panes().map(\.side)
         for (target, button) in targetButtons {
             button.selected = capturer.target == target
@@ -298,12 +300,32 @@ final class CaptureBar: NSObject, NSMenuDelegate {
         return frame
     }
 
-    private var compact: Bool { phones.width < 560 }
+    /// Icons only, when the labels do not fit the phones' width
+    private var compact = false
     private var minimumWidth: CGFloat { compact ? 300 : 0 }
+    private var allButtons: [BarButton] { [shot, record, captures, more, pause, stop] + Array(targetButtons.values) }
+
+    /// Whether the bar with its labels is wider than `width`
+    private func labelsOverflow(_ width: CGFloat) -> Bool {
+        for button in allButtons { button.compact = false }
+        var left: CGFloat = 0
+        if !track.isHidden {
+            left += CaptureTarget.allCases.compactMap { targetButtons[$0] }.filter { !$0.isHidden }.map(\.frame.width).reduce(0, +)
+        }
+        if !liveDot.isHidden {
+            timerLabel.sizeToFit()
+            targetLabel.sizeToFit()
+            left += 8 + 9 + 8 + timerLabel.frame.width + 8 + targetLabel.frame.width
+        }
+        let middle = [shot, record, pause, stop].filter { !$0.isHidden }
+        let middleWidth = middle.map(\.frame.width).reduce(0, +) + CGFloat(max(0, middle.count - 1)) * 4
+        let right = more.frame.width + captures.frame.width
+        return barPadding * 2 + left + 16 + middleWidth + 16 + right > width
+    }
 
     private func layout() {
-        let compact = self.compact
-        for button in [shot, record, captures, more, pause, stop] + Array(targetButtons.values) { button.compact = compact }
+        compact = labelsOverflow(phones.width)
+        for button in allButtons { button.compact = compact }
         let size = barFrame.size
         let y = ((size.height - BarButton.height) / 2).rounded()
         // Left group
@@ -449,7 +471,7 @@ final class CaptureBar: NSObject, NSMenuDelegate {
             choose(target)
         case "pause": capturer.togglePause()
         case "state":
-            return "ok recording=\(capturer.isRecording) paused=\(capturer.isPaused) tint=\(!tint.isHidden) bar=\(shown) "
+            return "ok recording=\(capturer.isRecording) paused=\(capturer.isPaused) tint=\(tinted) bar=\(shown) "
                 + "target=\(capturer.target.rawValue) frame=\(NSStringFromRect(panel.frame)) toast=\(toast.isShown)"
         case "pick":
             // `ui pick` starts picking as a target button does; `ui pick android` clicks that phone
@@ -466,10 +488,11 @@ final class CaptureBar: NSObject, NSMenuDelegate {
             view.setTouch(CGPoint(x: x, y: y), down: words[4] == "down")
         case "error": toast.showError(CaptureError.noFrames.localizedDescription, near: self)
         case "trim": toast.openTrim()
+        case "quit": DispatchQueue.main.async { NSApp.terminate(nil) }
         case "trim-save":
             guard let from = seconds(1), let to = seconds(2), let trim = toast.trim else { return "error use ui trim-save <from> <to> with Trim open" }
             trim.save(from: from, to: to)
-        default: return "error use ui captures|settings|close|target|pause|error|trim|trim-save"
+        default: return "error use ui captures|settings|close|target|pick|touch|pause|state|error|trim|trim-save|quit"
         }
         return "ok"
     }
@@ -681,7 +704,9 @@ final class CaptureRing {
         view.color = color
         view.needsDisplay = true
         panel.level = parent.level
-        if panel.parent == nil { parent.addChildWindow(panel, ordered: .below) }
+        // Above the window and the bar, never under the bar's glass, which
+        // would refract its line into a red smear; it lies outside both
+        if panel.parent == nil { parent.addChildWindow(panel, ordered: .above) }
         panel.orderFront(nil)
     }
 

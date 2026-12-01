@@ -115,7 +115,7 @@ final class CaptureServer {
                 guard let target = target(2) else { return reply("error unknown target \(words[2]): use both, android or iphone") }
                 do {
                     try capturer.startRecording(target)
-                    reply("ok recording \(target.rawValue)")
+                    reply("ok recording \((capturer.recordingTarget ?? target).rawValue)")
                 } catch { reply("error " + error.localizedDescription) }
             case "stop":
                 capturer.stopRecording { result in

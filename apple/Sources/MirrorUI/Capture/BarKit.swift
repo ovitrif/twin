@@ -4,6 +4,29 @@ import AppKit
 // like the title bar's, with a hover fill.
 
 /// macOS 26's Liquid Glass, or the HUD material before it, rounded
+/// A plain colour wash over a glass surface that lets clicks through: the
+/// glass's own tint and views inside it render as a blurred inset shape
+final class TintOverlay: NSView {
+    init(cornerRadius: CGFloat) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = cornerRadius
+        layer?.cornerCurve = .continuous
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    var color: NSColor? {
+        didSet {
+            layer?.backgroundColor = color?.cgColor
+            isHidden = color == nil
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 func makeGlass(cornerRadius: CGFloat) -> (container: NSView, content: NSView) {
     if #available(macOS 26.0, *) {
         let glass = NSGlassEffectView()
