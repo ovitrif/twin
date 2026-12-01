@@ -120,7 +120,13 @@ final class CaptureBar: NSObject, NSMenuDelegate {
         track.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.18).cgColor
         content.addSubview(track)
         for target in CaptureTarget.allCases {
-            let button = BarButton(symbol: target == .both ? "rectangle.split.2x1" : "iphone", title: "")
+            // The Pixel and the iPhone get different phones, so the icons tell them apart without labels
+            let symbol: String = switch target {
+            case .both: "rectangle.split.2x1"
+            case .android: NSImage(systemSymbolName: "smartphone", accessibilityDescription: nil) != nil ? "smartphone" : "candybarphone"
+            case .iphone: "iphone"
+            }
+            let button = BarButton(symbol: symbol, title: "")
             button.onClick = { [weak self] in
                 self?.choose(target)
                 self?.startPicking()
@@ -250,11 +256,13 @@ final class CaptureBar: NSObject, NSMenuDelegate {
         timerLabel.isHidden = !recording
         targetLabel.isHidden = !recording
         liveDot.pulsing = recording && !capturer.isPaused
+        liveDot.dimmed = capturer.isPaused
         pause.setSymbol(capturer.isPaused ? "play.fill" : "pause.fill")
         pause.toolTip = capturer.isPaused ? "Resume ⌥⌘R" : "Pause ⌥⌘R"
         stop.tint = .systemRed
         if let target = capturer.recordingTarget {
-            targetLabel.stringValue = target == .both ? "Both" : shortTitle(target == .android ? .android : .iphone)
+            targetLabel.stringValue = capturer.isPaused ? "Paused"
+                : target == .both ? "Both" : shortTitle(target == .android ? .android : .iphone)
         }
         captures.badge = capturer.unseen
         if recording {
@@ -268,7 +276,7 @@ final class CaptureBar: NSObject, NSMenuDelegate {
             clockTimer?.invalidate()
             clockTimer = nil
         }
-        ring.recording(rects: recording ? targetRects(capturer.recordingTarget ?? .both) : [], parent: window)
+        ring.recording(rects: recording ? targetRects(capturer.recordingTarget ?? .both) : [], paused: capturer.isPaused, parent: window)
         layout()
     }
 
@@ -504,18 +512,30 @@ final class CaptureBar: NSObject, NSMenuDelegate {
         menu.delegate = self
         // The content is flipped: below the button is past its maxY. With no
         // room under the bar on the screen, the menu opens above it.
+        // The menu's size counts the hidden ⌥ alternates; measure what shows
+        let size = shownSize(menu)
         var point = NSPoint(x: button.frame.minX, y: button.frame.maxY + barPadding + 4)
         // A menu that would pass the bar's right end lines up with its button's right edge
-        if point.x + menu.size.width > content.bounds.width { point.x = max(0, button.frame.maxX - menu.size.width) }
+        if point.x + size.width > content.bounds.width { point.x = max(0, button.frame.maxX - size.width) }
         if let visible = (panel.screen ?? window.screen ?? NSScreen.main)?.visibleFrame,
-           panel.frame.minY - 4 - menu.size.height < visible.minY {
-            point.y = button.frame.minY - barPadding - 4 - menu.size.height
+           panel.frame.minY - 4 - size.height < visible.minY {
+            point.y = button.frame.minY - barPadding - 4 - size.height
         }
         openMenu = menu
         menu.popUp(positioning: nil, at: point, in: content)
     }
 
     private weak var openMenu: NSMenu?
+
+    /// The menu's size without its ⌥ alternates, taken out for the measure
+    /// and put back where they were
+    private func shownSize(_ menu: NSMenu) -> NSSize {
+        let alternates = menu.items.enumerated().filter { $0.element.isAlternate }
+        for (_, item) in alternates.reversed() { menu.removeItem(item) }
+        let size = menu.size
+        for (index, item) in alternates { menu.insertItem(item, at: index) }
+        return size
+    }
 
     func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
     func menuDidClose(_ menu: NSMenu) { menuOpen = false }
@@ -660,11 +680,15 @@ final class CaptureRing {
         panel.contentView = view
     }
 
-    func recording(rects: [NSRect], parent: NSWindow) {
+    func recording(rects: [NSRect], paused: Bool = false, parent: NSWindow) {
         self.parent = parent
         recordingRects = rects
+        self.paused = paused
         update()
     }
+
+    /// A paused recording's ring fades
+    private var paused = false
 
     func flash(rects: [NSRect]) {
         guard recordingRects.isEmpty, let parent = parent ?? NSApp.windows.first(where: { $0 is MirrorWindow }) else { return }
@@ -687,7 +711,7 @@ final class CaptureRing {
 
     private func update() {
         if !recordingRects.isEmpty {
-            draw(recordingRects, color: .systemRed)
+            draw(recordingRects, color: paused ? NSColor.systemRed.withAlphaComponent(0.4) : .systemRed)
         } else if !pickRects.isEmpty {
             draw(pickRects, color: .controlAccentColor)
         } else {
@@ -697,7 +721,8 @@ final class CaptureRing {
 
     private func draw(_ rects: [NSRect], color: NSColor) {
         guard let parent, let first = rects.first else { close(); return }
-        let inset: CGFloat = -7
+        // Clear of the bar 10 points under the phones
+        let inset: CGFloat = -5
         let union = rects.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: inset - 3, dy: inset - 3)
         panel.setFrame(union, display: false)
         view.rects = rects.map { $0.offsetBy(dx: -union.minX, dy: -union.minY).insetBy(dx: inset, dy: inset) }

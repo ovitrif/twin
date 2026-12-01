@@ -151,13 +151,17 @@ final class BarButton: NSView {
                 x += 6
                 badgeLabel.frame = NSRect(x: x, y: (Self.height - 16) / 2, width: width, height: 16)
                 x += width
-            } else {
-                badgeLabel.frame = NSRect(x: max(x, Self.height) - width + 4, y: 2, width: width, height: 16)
             }
         }
         x += pad
-        let width = max(Self.height, x)
+        // Icon only: room for a badge on the icon's top right corner
+        let badged = !badgeLabel.isHidden && !showsLabel
+        let width = max(badged ? 44 : Self.height, x)
         if !showsLabel, iconSize > 0 { icon.frame.origin.x = (width - iconSize) / 2 }
+        if badged {
+            let badgeWidth = max(16, badgeLabel.frame.width + 8)
+            badgeLabel.frame = NSRect(x: min(icon.frame.maxX - 5, width - badgeWidth), y: 1, width: badgeWidth, height: 16)
+        }
         setFrameSize(NSSize(width: width, height: Self.height))
         needsDisplay = true
     }
@@ -192,6 +196,8 @@ final class BarButton: NSView {
 /// The red dot of Record, and the pulsing dot while recording
 final class RecordDot: NSView {
     var pulsing = false { didSet { updatePulse() } }
+    /// Paused: steady and faded
+    var dimmed = false { didSet { alphaValue = dimmed ? 0.4 : 1 } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)

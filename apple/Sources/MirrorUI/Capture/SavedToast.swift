@@ -93,7 +93,7 @@ final class SavedToast: NSObject {
         thumb.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Error")?
             .withSymbolConfiguration(.init(pointSize: 30, weight: .regular))
         title.stringValue = "Couldn't capture"
-        title.textColor = .systemRed
+        title.textColor = .labelColor
         detail.stringValue = ""
         folder.stringValue = text
         file.stringValue = ""
