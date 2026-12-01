@@ -108,6 +108,8 @@ twin iphone status       # iPhones on USB
 twin iphone mirror       # mirror the first one; --udid picks another
 twin iphone devices --serial SERIAL   # that Android phone beside the iPhone
 twin iphone ui --json    # what is on the iPhone's screen, for agents
+twin shot [both|android|iphone]          # screenshot the open mirror window; prints the PNG's path
+twin record start|stop [both|android|iphone]   # record it; stop prints the MP4's path
 ```
 
 The `twin` CLI mirrors with `scrcpy` from your PATH: borderless at 480x1071 with
@@ -132,6 +134,29 @@ In the window:
 - Hold ⌘ to see the title bar; ⌘ + drag anywhere moves the window.
 - Drag any edge of the phone's outline to resize; the window keeps the phone's aspect and
   turns with it.
+
+## Screenshots and recordings
+
+Point at a mirror window and a glass bar shows under the phones:
+
+- Pick what to capture: both phones, or one (Pixel or iPhone). Right after choosing, a click
+  on a phone picks it instead of tapping it.
+- Shot (⌘S) saves a PNG; Record (⌘R) records an MP4 (H.264, the phones' own resolution,
+  60 or 30 fps), with Pause (⌥⌘R) and Stop. A red ring outside the phones shows what
+  records; it is never in the video.
+- Captures (⇧⌘C) lists recent captures; ⌥ shows one in Finder. The settings menu (…) turns
+  on the window frame and shadow, turns off touches in recordings, picks the folder and
+  the frame rate.
+- Each capture drops a thumbnail under the bar: drag it into a PR or Slack, or Show, Copy
+  or Trim it.
+
+Captures come from the frames Twin already shows, so they need no screen recording
+permission and stay sharp at the phones' resolution. They go to
+`~/Downloads/qa/<yyyy-MM-dd>/` as `HH.mm.ss both.png` or `HH.mm.ss iphone.mp4`.
+
+`twin shot` and `twin record` do the same from a terminal or an agent, through the open
+mirror window: `twin shot iphone`, `twin record start`, then `twin record stop` prints the
+saved file. `pixel` names the Android phone too.
 
 ## The iPhone's screen for agents
 

@@ -1,3 +1,4 @@
+mod capture;
 mod ui;
 
 use std::collections::HashSet;
@@ -182,6 +183,30 @@ enum CliCommand {
     Iphone {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
+    },
+
+    /// Saves a PNG of the open Twin Mirror window's phones to
+    /// ~/Downloads/qa/<day>/ and prints its path
+    #[command(about = "Screenshot the phones in the open Twin Mirror window")]
+    Shot {
+        #[arg(
+            value_enum,
+            help = "Which phones: both (default), android (or pixel), iphone"
+        )]
+        target: Option<capture::Target>,
+    },
+
+    /// Records the open Twin Mirror window's phones to an MP4 in
+    /// ~/Downloads/qa/<day>/; stop prints its path
+    #[command(about = "Record the phones in the open Twin Mirror window: start, stop")]
+    Record {
+        #[arg(value_enum)]
+        action: capture::RecordAction,
+        #[arg(
+            value_enum,
+            help = "Which phones: both (default), android (or pixel), iphone"
+        )]
+        target: Option<capture::Target>,
     },
 }
 
@@ -444,6 +469,8 @@ fn handle_cli_command(command: &CliCommand, args: &Args) -> Result<()> {
         }
         CliCommand::Completions(args) => print_completions(args),
         CliCommand::App => launch_app(),
+        CliCommand::Shot { target } => capture::shot(*target),
+        CliCommand::Record { action, target } => capture::record(*action, *target),
         CliCommand::Iphone { args: dmb_args } => {
             let dmb = Dmb::resolve().context("iPhone mirroring needs Twin.app on macOS")?;
             let status = dmb.run(dmb_args, args.adb.clone())?;
