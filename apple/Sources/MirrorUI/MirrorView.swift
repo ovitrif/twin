@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CoreImage
 import DMBCore
 
 /// Tracks decode-failure recovery for a video layer: after a failure or a
@@ -286,6 +287,43 @@ final class MirrorView: NSView {
         needsLayout = true
     }
 
+    /// The frame on screen now, cropped to the phone's screen (no stream
+    /// padding), in pixels with its origin at zero; nil before the first frame.
+    /// Runs on any queue.
+    func displayedImage() -> CIImage? {
+        guard #available(macOS 14.4, *),
+              let buffer = display.sampleBufferRenderer.displayedPixelBuffer() else { return nil }
+        let image = CIImage(cvPixelBuffer: buffer)
+        guard var screen = sizes.withLock({ screen }), screen.width > 0, screen.height > 0 else { return image }
+        let extent = image.extent
+        if (extent.width > extent.height) != (screen.width > screen.height) {
+            screen = CGSize(width: screen.height, height: screen.width)
+        }
+        // The stream pads at the right and bottom; Core Image's origin is the bottom left
+        let width = min(screen.width, extent.width), height = min(screen.height, extent.height)
+        return image.cropped(to: CGRect(x: 0, y: extent.height - height, width: width, height: height))
+            .transformed(by: CGAffineTransform(translationX: 0, y: -(extent.height - height)))
+    }
+
+    /// Where the pointer touches the phone, 0 to 1 from its top left, for
+    /// drawing touches in recordings: `down` while pressed, `at` when it last changed
+    struct Touch { var point: CGPoint; var down: Bool; var at: TimeInterval }
+    private let touchLock = NSLock()
+    private var lastTouch: Touch?
+    var touch: Touch? { touchLock.withLock { lastTouch } }
+
+    private func noteTouch(_ event: NSEvent, down: Bool) { setTouch(phonePoint(event), down: down) }
+
+    func setTouch(_ point: CGPoint, down: Bool) {
+        let touch = Touch(point: point, down: down, at: ProcessInfo.processInfo.systemUptime)
+        touchLock.withLock { lastTouch = touch }
+    }
+
+    /// While the capture bar picks a target, a click here picks this phone:
+    /// the pointing hand shows, and a click `intercept` takes does not reach the phone
+    var picking = false { didSet { if oldValue != picking { window?.invalidateCursorRects(for: self) } } }
+    var intercept: (() -> Bool)?
+
     func setStatus(_ text: String?) {
         status.stringValue = text ?? ""
         status.isHidden = text == nil
@@ -328,6 +366,7 @@ final class MirrorView: NSView {
     private var currentCursor: NSCursor {
         if commandPress { return .closedHand }
         if commandHeld { return .openHand }
+        if picking { return .pointingHand }
         guard touchPointer else { return .arrow }
         return pressed ? Self.pressedCursor : Self.touchCursor
     }
@@ -369,14 +408,17 @@ final class MirrorView: NSView {
             return
         }
         commandPress = false
+        if let intercept, intercept() { return }
         pressed = true
         window?.makeFirstResponder(self)
         currentCursor.set()
+        noteTouch(event, down: true)
         input?.touch(.down, at: phonePoint(event))
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard pressed else { return }
+        noteTouch(event, down: true)
         input?.touch(.move, at: phonePoint(event))
     }
 
@@ -385,6 +427,7 @@ final class MirrorView: NSView {
         guard pressed else { return }
         pressed = false
         currentCursor.set()
+        noteTouch(event, down: false)
         input?.touch(.up, at: phonePoint(event))
     }
 

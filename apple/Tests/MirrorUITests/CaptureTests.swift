@@ -1,0 +1,193 @@
+import AVFoundation
+import CoreImage
+import XCTest
+@testable import MirrorUI
+
+final class CaptureTests: XCTestCase {
+    func testTargetsTakeTheirPhones() {
+        XCTAssertEqual(CaptureTarget.both.sides(from: [.android, .iphone]), [.android, .iphone])
+        XCTAssertEqual(CaptureTarget.android.sides(from: [.android, .iphone]), [.android])
+        XCTAssertEqual(CaptureTarget.iphone.sides(from: [.android]), [])
+        XCTAssertEqual(CaptureTarget(argument: "Pixel"), .android)
+        XCTAssertEqual(CaptureTarget(argument: "IPHONE"), .iphone)
+        XCTAssertNil(CaptureTarget(argument: "ipad"))
+    }
+
+    func testLayoutGivesEveryPhoneTheLongestSide() {
+        let layout = CaptureLayout.make(screens: [CGSize(width: 1080, height: 2400), CGSize(width: 1260, height: 2736)],
+                                        gapRatio: 12.0 / 900)
+        XCTAssertEqual(layout.rects[0].height, 2736)
+        XCTAssertEqual(layout.rects[0].width, 1231)
+        XCTAssertEqual(layout.rects[1], CGRect(x: 1231 + 36, y: 0, width: 1260, height: 2736))
+        XCTAssertEqual(layout.size, CGSize(width: 1231 + 36 + 1260, height: 2736))
+    }
+
+    func testATurnedPhoneLiesAcrossCentered() {
+        let layout = CaptureLayout.make(screens: [CGSize(width: 2400, height: 1080), CGSize(width: 1260, height: 2736)],
+                                        gapRatio: 0)
+        XCTAssertEqual(layout.rects[0].width, 2736)
+        XCTAssertEqual(layout.rects[0].height, 1231)
+        XCTAssertEqual(layout.rects[0].minY, ((2736 - 1231) / 2.0).rounded())
+        XCTAssertEqual(layout.size.height, 2736)
+    }
+
+    func testOnePhoneHasNoGap() {
+        let layout = CaptureLayout.make(screens: [CGSize(width: 1260, height: 2736)], gapRatio: 0.5)
+        XCTAssertEqual(layout.size, CGSize(width: 1260, height: 2736))
+    }
+
+    func testVideoSizeKeepsPhoneResolutionWhenTheEncoderTakesIt() {
+        XCTAssertEqual(videoSize(for: CGSize(width: 2527, height: 2736)), CGSize(width: 2526, height: 2736))
+        let big = videoSize(for: CGSize(width: 4032, height: 2736))
+        XCTAssertLessThanOrEqual(big.width * big.height, 9_437_184)
+        XCTAssertEqual(big.width.truncatingRemainder(dividingBy: 2), 0)
+        XCTAssertEqual((big.width / big.height), 4032.0 / 2736, accuracy: 0.01)
+        XCTAssertLessThanOrEqual(videoSize(for: CGSize(width: 9000, height: 1000)).width, 4096)
+    }
+
+    func testFileNamesTakeTheNextFreeNumber() {
+        let folder = URL(fileURLWithPath: "/tmp/qa")
+        let date = Date(timeIntervalSince1970: 0)
+        let taken: Set<String> = ["/tmp/qa/\(CaptureNames.time.string(from: date)) both.png"]
+        let url = CaptureNames.file(in: folder, target: .both, ext: "png", date: date) { taken.contains($0.path) }
+        XCTAssertEqual(url.lastPathComponent, "\(CaptureNames.time.string(from: date)) both 2.png")
+    }
+
+    func testCapturesListNewestFirst() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("captures-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = root.appendingPathComponent("2026-11-30"), new = root.appendingPathComponent("2026-12-01")
+        for folder in [old, new] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let files = [old.appendingPathComponent("a.png"), new.appendingPathComponent("b.mp4"),
+                     new.appendingPathComponent("c.png"), new.appendingPathComponent("notes.txt")]
+        for (i, file) in files.enumerated() {
+            try Data([1]).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(1000 + i))],
+                                                  ofItemAtPath: file.path)
+        }
+        XCTAssertEqual(Capturer.captures(in: root, limit: 8).map(\.lastPathComponent), ["c.png", "b.mp4", "a.png"])
+        XCTAssertEqual(Capturer.captures(in: root, limit: 1).map(\.lastPathComponent), ["c.png"])
+    }
+
+    func testSettingsRoundTrip() {
+        let defaults = UserDefaults(suiteName: "capture-tests-\(UUID().uuidString)")!
+        XCTAssertTrue(CaptureSettings.load(defaults).showTouches)
+        var settings = CaptureSettings()
+        settings.showTouches = false
+        settings.framed = true
+        settings.fps = 30
+        settings.folder = URL(fileURLWithPath: "/tmp/elsewhere")
+        settings.save(defaults)
+        let loaded = CaptureSettings.load(defaults)
+        XCTAssertFalse(loaded.showTouches)
+        XCTAssertTrue(loaded.framed)
+        XCTAssertEqual(loaded.fps, 30)
+        XCTAssertEqual(loaded.folder.path, "/tmp/elsewhere")
+    }
+
+    /// A pane of one color, like a phone's screen
+    private func screen(_ color: CIColor, _ size: CGSize) -> CIImage {
+        CIImage(color: color).cropped(to: CGRect(origin: .zero, size: size))
+    }
+
+    private func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> [UInt8] {
+        let data = CFDataGetBytePtr(image.dataProvider!.data)!
+        let offset = y * image.bytesPerRow + x * 4
+        return [data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]
+    }
+
+    func testComposePlacesPhonesAndRoundsTheirCorners() throws {
+        let renderer = CaptureRenderer()
+        var style = CaptureRenderer.Style()
+        style.cornerRatio = 0.1
+        style.background = nil
+        style.gapRatio = 0.1
+        let panes = [CapturePane(side: .android, image: screen(.red, CGSize(width: 100, height: 200))),
+                     CapturePane(side: .iphone, image: screen(.blue, CGSize(width: 100, height: 200)))]
+        let image = try XCTUnwrap(renderer.compose(panes, style: style))
+        XCTAssertEqual(image.extent, CGRect(x: 0, y: 0, width: 220, height: 200))
+        let cg = try XCTUnwrap(renderer.cgImage(image))
+        // Rows run from the top in a CGImage
+        XCTAssertEqual(pixel(cg, 50, 100), [255, 0, 0, 255])
+        XCTAssertEqual(pixel(cg, 170, 100), [0, 0, 255, 255])
+        XCTAssertEqual(pixel(cg, 110, 100)[3], 0, "the gap stays clear")
+        XCTAssertEqual(pixel(cg, 0, 0)[3], 0, "the corner is rounded off")
+    }
+
+    func testFramedCaptureHasAMarginAndBackdrop() throws {
+        let renderer = CaptureRenderer()
+        var style = CaptureRenderer.Style()
+        style.framed = true
+        style.cornerRatio = 0.1
+        let image = try XCTUnwrap(renderer.compose([CapturePane(side: .iphone, image: screen(.green, CGSize(width: 100, height: 200)))],
+                                                   style: style))
+        XCTAssertEqual(image.extent.width, 100 + 2 * 12)
+        let cg = try XCTUnwrap(renderer.cgImage(image))
+        XCTAssertEqual(pixel(cg, 2, 2)[3], 255, "the backdrop fills the margin")
+    }
+
+    func testTouchShowsOnlyWhileShown() throws {
+        let renderer = CaptureRenderer()
+        var style = CaptureRenderer.Style()
+        style.background = nil
+        var pane = CapturePane(side: .android, image: screen(.black, CGSize(width: 400, height: 800)))
+        pane.touch = CGPoint(x: 0.5, y: 0.25)
+        pane.touchStrength = 1
+        let cg = try XCTUnwrap(renderer.cgImage(try XCTUnwrap(renderer.compose([pane], style: style))))
+        XCTAssertGreaterThan(pixel(cg, 200, 200)[0], 40, "a touch lightens the screen under it")
+        style.showTouches = false
+        let plain = try XCTUnwrap(renderer.cgImage(try XCTUnwrap(renderer.compose([pane], style: style))))
+        XCTAssertEqual(pixel(plain, 200, 200)[0], 0)
+    }
+
+    func testRecorderWritesAPlayableVideo() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("capture-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let recorder = try CaptureRecorder(url: url, size: CGSize(width: 320, height: 640), fps: 30)
+        let renderer = CaptureRenderer()
+        let frame = screen(.red, CGSize(width: 320, height: 640))
+        // The encoder takes frames at its own pace; wait for each like the timer would
+        func add(_ now: TimeInterval) {
+            let before = recorder.frames
+            for _ in 0..<200 where recorder.frames == before && !recorder.isPaused {
+                recorder.append(now: now) { renderer.render(frame, into: $0) }
+                if recorder.frames == before { usleep(5_000) }
+            }
+        }
+        for i in 0..<30 { add(100 + Double(i) / 30) }
+        recorder.pause(now: 101)
+        recorder.append(now: 101.5) { renderer.render(frame, into: $0) }
+        recorder.resume(now: 103)
+        add(103.1)
+        XCTAssertEqual(recorder.frames, 31, "nothing is added while paused")
+        XCTAssertEqual(recorder.elapsed(now: 103.1), 1.1, accuracy: 0.01, "the pause is left out")
+        let done = expectation(description: "finished")
+        var result: Result<URL, Error>?
+        recorder.finish { result = $0; done.fulfill() }
+        wait(for: [done], timeout: 10)
+        XCTAssertEqual(try result?.get(), url)
+        let asset = AVURLAsset(url: url)
+        let track = try XCTUnwrap(asset.tracks(withMediaType: .video).first)
+        XCTAssertEqual(track.naturalSize, CGSize(width: 320, height: 640))
+        XCTAssertEqual(asset.duration.seconds, 1.1 + 1.0 / 30, accuracy: 0.05)
+    }
+
+    func testRecorderWithoutFramesSavesNothing() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("capture-\(UUID().uuidString).mp4")
+        let recorder = try CaptureRecorder(url: url, size: CGSize(width: 64, height: 64), fps: 30)
+        let done = expectation(description: "finished")
+        var failure: Error?
+        recorder.finish {
+            if case .failure(let error) = $0 { failure = error }
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+        XCTAssertEqual(failure as? CaptureError, .noFrames)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testClock() {
+        XCTAssertEqual(clock(42.9), "0:42")
+        XCTAssertEqual(clock(3723), "1:02:03")
+    }
+}

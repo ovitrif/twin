@@ -69,6 +69,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hid: HIDInput?
     private var videoSize = CGSize.zero
     private var parentWatch: DispatchSourceProcess?
+    private var capture: WindowCapture?
 
     public init(options: Options) { self.options = options }
 
@@ -101,6 +102,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         styler.introduceBar()
         window.makeFirstResponder(view)
         NSApp.activate(ignoringOtherApps: true)
+        capture = WindowCapture(window: window, sources: { [weak self] in
+            guard let self else { return [] }
+            return [CapturedPhone(side: .iphone, view: self.view, title: self.options.title ?? "iPhone")]
+        }, gapRatio: { 0 }, cornerRatio: { [weak self] in self?.styler.cornerRatio ?? 0.14 })
 
         if let replay = options.replay {
             source = ReplaySource(urls: replay.split(separator: ",").map { URL(fileURLWithPath: String($0)) })
@@ -215,6 +220,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     public func applicationWillTerminate(_ notification: Notification) {
+        capture?.quit()
         source?.stop()
         hid?.stop()
     }

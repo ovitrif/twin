@@ -1,0 +1,200 @@
+import AppKit
+
+// Building blocks of the capture bar: macOS's own glass, and buttons drawn
+// like the title bar's, with a hover fill.
+
+/// macOS 26's Liquid Glass, or the HUD material before it, rounded
+func makeGlass(cornerRadius: CGFloat) -> (container: NSView, content: NSView) {
+    if #available(macOS 26.0, *) {
+        let glass = NSGlassEffectView()
+        glass.cornerRadius = cornerRadius
+        let content = FlippedView()
+        glass.contentView = content
+        return (glass, content)
+    }
+    let material = NSVisualEffectView()
+    material.material = .hudWindow
+    material.blendingMode = .behindWindow
+    material.state = .active
+    material.wantsLayer = true
+    material.layer?.cornerRadius = cornerRadius
+    material.layer?.cornerCurve = .continuous
+    material.layer?.masksToBounds = true
+    let content = FlippedView()
+    content.autoresizingMask = [.width, .height]
+    material.addSubview(content)
+    return (material, content)
+}
+
+class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// A flat button with an icon, a label and a shortcut hint, filled while
+/// hovered, pressed or selected
+final class BarButton: NSView {
+    var onClick: (() -> Void)?
+    var selected = false { didSet { needsDisplay = true; setAccessibilityValue(selected ? "selected" : nil) } }
+    var compact = false { didSet { if oldValue != compact { layoutContent() } } }
+    var tint: NSColor? { didSet { icon.contentTintColor = tint ?? .labelColor; label.textColor = tint ?? .labelColor } }
+    let icon = NSImageView()
+    let label = NSTextField(labelWithString: "")
+    let hint = NSTextField(labelWithString: "")
+    /// A count shown at the icon's corner, hidden at zero
+    var badge = 0 { didSet { badgeLabel.stringValue = "\(badge)"; badgeLabel.isHidden = badge == 0; layoutContent() } }
+    private let badgeLabel = NSTextField(labelWithString: "")
+    private var hovered = false
+    private var pressed = false
+    static let height: CGFloat = 36
+
+    init(symbol: String?, title: String, hint: String = "", tooltip: String? = nil) {
+        super.init(frame: NSRect(x: 0, y: 0, width: 40, height: Self.height))
+        wantsLayer = true
+        layer?.cornerRadius = 9
+        layer?.cornerCurve = .continuous
+        if let symbol { setSymbol(symbol) }
+        icon.contentTintColor = .labelColor
+        icon.symbolConfiguration = .init(pointSize: 15, weight: .medium)
+        label.stringValue = title
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.textColor = .labelColor
+        self.hint.stringValue = hint
+        self.hint.font = .systemFont(ofSize: 11, weight: .medium)
+        self.hint.textColor = .secondaryLabelColor
+        badgeLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
+        badgeLabel.textColor = .white
+        badgeLabel.alignment = .center
+        badgeLabel.wantsLayer = true
+        badgeLabel.drawsBackground = false
+        badgeLabel.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+        badgeLabel.layer?.cornerRadius = 8
+        badgeLabel.isHidden = true
+        for view in [icon, label, self.hint, badgeLabel] { addSubview(view) }
+        toolTip = tooltip ?? (hint.isEmpty ? title : "\(title) \(hint)")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(tooltip ?? title)
+        layoutContent()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func setSymbol(_ name: String, label accessibility: String? = nil) {
+        icon.image = NSImage(systemSymbolName: name, accessibilityDescription: accessibility)
+            ?? NSImage(systemSymbolName: "circle", accessibilityDescription: nil)
+    }
+
+    func setTitle(_ title: String) {
+        label.stringValue = title
+        layoutContent()
+    }
+
+    /// Keeps the icon's room when there is no icon, for a view drawn there (Record's dot)
+    var iconSlot = false { didSet { layoutContent() } }
+
+    var showsLabel: Bool { !compact && !label.stringValue.isEmpty }
+
+    /// Lays out the content and sizes the button to it
+    func layoutContent() {
+        let pad: CGFloat = showsLabel ? 10 : 0
+        var x = pad
+        let iconSize: CGFloat = icon.image == nil && !iconSlot ? 0 : 20
+        icon.isHidden = icon.image == nil
+        if iconSize > 0 {
+            icon.frame = NSRect(x: x, y: (Self.height - iconSize) / 2, width: iconSize, height: iconSize)
+            x += iconSize
+        }
+        label.isHidden = !showsLabel
+        if showsLabel {
+            label.sizeToFit()
+            if iconSize > 0 { x += 6 }
+            label.frame = NSRect(x: x, y: (Self.height - label.frame.height) / 2, width: label.frame.width, height: label.frame.height)
+            x += label.frame.width
+        }
+        hint.isHidden = compact || hint.stringValue.isEmpty
+        if !hint.isHidden {
+            hint.sizeToFit()
+            x += 7
+            hint.frame = NSRect(x: x, y: (Self.height - hint.frame.height) / 2 + 0.5, width: hint.frame.width, height: hint.frame.height)
+            x += hint.frame.width
+        }
+        if !badgeLabel.isHidden {
+            badgeLabel.sizeToFit()
+            let width = max(16, badgeLabel.frame.width + 8)
+            if showsLabel {
+                x += 6
+                badgeLabel.frame = NSRect(x: x, y: (Self.height - 16) / 2, width: width, height: 16)
+                x += width
+            } else {
+                badgeLabel.frame = NSRect(x: max(x, Self.height) - width + 4, y: 2, width: width, height: 16)
+            }
+        }
+        x += pad
+        let width = max(Self.height, x)
+        if !showsLabel, iconSize > 0 { icon.frame.origin.x = (width - iconSize) / 2 }
+        setFrameSize(NSSize(width: width, height: Self.height))
+        needsDisplay = true
+    }
+
+    override func updateTrackingAreas() {
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
+
+    override func mouseDown(with event: NSEvent) { pressed = true; needsDisplay = true }
+
+    override func mouseUp(with event: NSEvent) {
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        pressed = false
+        needsDisplay = true
+        if inside { onClick?() }
+    }
+
+    override func accessibilityPerformPress() -> Bool { onClick?(); return true }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        let alpha: CGFloat = pressed ? 0.22 : selected ? 0.18 : hovered ? 0.10 : 0
+        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(alpha).cgColor
+    }
+}
+
+/// The red dot of Record, and the pulsing dot while recording
+final class RecordDot: NSView {
+    var pulsing = false { didSet { updatePulse() } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = frame.width / 2
+        layer?.backgroundColor = NSColor.systemRed.cgColor
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private func updatePulse() {
+        layer?.removeAnimation(forKey: "pulse")
+        guard pulsing else { return }
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 1
+        pulse.toValue = 0.35
+        pulse.duration = 0.8
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        layer?.add(pulse, forKey: "pulse")
+    }
+}
+
+/// `0:42`, or `1:02:03` past an hour
+func clock(_ seconds: TimeInterval) -> String {
+    let total = Int(seconds.rounded(.down))
+    let (h, m, s) = (total / 3600, total / 60 % 60, total % 60)
+    return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+}

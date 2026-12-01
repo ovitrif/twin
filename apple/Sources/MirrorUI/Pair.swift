@@ -252,6 +252,7 @@ public final class PairDelegate: NSObject, NSApplicationDelegate {
     /// The phones' long side as the user sized the window; turning a phone
     /// keeps it, unless the pair would not fit the screen
     private var chosenLong: CGFloat = 0
+    private var capture: WindowCapture?
 
     public init(options: PairOptions) { self.options = options }
 
@@ -307,6 +308,18 @@ public final class PairDelegate: NSObject, NSApplicationDelegate {
         styler.applyStyle()
         styler.introduceBar()
         NSApp.activate(ignoringOtherApps: true)
+
+        capture = WindowCapture(window: window, sources: { [weak self] in
+            guard let self else { return [] }
+            var sources: [CapturedPhone] = []
+            if self.pair.showsAndroid { sources.append(CapturedPhone(side: .android, view: self.pair.android, title: self.options.androidTitle)) }
+            if self.pair.showsIPhone { sources.append(CapturedPhone(side: .iphone, view: self.pair.iphone, title: self.options.iphoneTitle)) }
+            return sources
+        }, gapRatio: { [weak self] in
+            guard let self else { return 12.0 / 900 }
+            let long = self.pair.long(fitting: self.pair.bounds.size)
+            return long > 0 ? self.pair.gap / long : 12.0 / 900
+        }, cornerRatio: { [weak self] in self?.pair.cornerRatio ?? 0.14 })
 
         startAndroid()
         if options.hasIPhone {
@@ -520,6 +533,7 @@ public final class PairDelegate: NSObject, NSApplicationDelegate {
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     public func applicationWillTerminate(_ notification: Notification) {
+        capture?.quit()
         androidSource?.stop()
         iphoneSource?.stop()
         hid?.stop()

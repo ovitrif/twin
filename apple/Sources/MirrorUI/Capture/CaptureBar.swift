@@ -1,0 +1,745 @@
+import AppKit
+import AVFoundation
+
+// The capture bar: a glass strip under the phones, the same material as the
+// title bar, shown while the pointer is over the window and kept up while
+// recording. Left: the target (both phones, or one). Middle: Shot and
+// Record, or the recording's Pause and Stop. Right: Captures and the
+// capture settings, both native menus. Everything it opens (the menus and
+// the saved thumbnail) drops below it, one at a time, never over a phone.
+// The title bar above the phones is the window styler's and stays as it is.
+
+private let barHeight: CGFloat = 48
+private let barGap: CGFloat = 10
+private let barRadius: CGFloat = 14
+private let barPadding: CGFloat = 6
+private let pollInterval = 1.0 / 15
+private let fade = 0.15
+
+final class CaptureBar: NSObject, NSMenuDelegate {
+    private let window: NSWindow
+    let capturer: Capturer
+    /// The phones' frames in the window and their titles, left to right
+    var panes: () -> [(side: PairSide, frame: NSRect, title: String)] = { [] }
+    /// The phones' views, for picking a target by clicking one
+    var views: () -> [(side: PairSide, view: MirrorView)] = { [] }
+    /// After a target button, a click on a phone picks it instead of tapping it, for a few seconds
+    private var pickUntil: Date?
+
+    private let panel: NSPanel
+    private let content: NSView
+    private let tint = NSView()
+    private let toast: SavedToast
+    private let ring = CaptureRing()
+
+    // Idle
+    private var targetButtons: [CaptureTarget: BarButton] = [:]
+    private let track = NSView()
+    private let shot = BarButton(symbol: "camera", title: "Shot", hint: "⌘S", tooltip: "Screenshot ⌘S")
+    private let record = BarButton(symbol: nil, title: "Record", hint: "⌘R", tooltip: "Record ⌘R")
+    private let recordDot = RecordDot(frame: NSRect(x: 0, y: 0, width: 12, height: 12))
+    private let captures = BarButton(symbol: "photo.on.rectangle", title: "Captures", tooltip: "Captures ⇧⌘C")
+    private let more = BarButton(symbol: "ellipsis", title: "", tooltip: "Capture settings")
+    // Recording
+    private let liveDot = RecordDot(frame: NSRect(x: 0, y: 0, width: 9, height: 9))
+    private let timerLabel = NSTextField(labelWithString: "0:00")
+    private let targetLabel = NSTextField(labelWithString: "")
+    private let pause = BarButton(symbol: "pause.fill", title: "", tooltip: "Pause ⌥⌘R")
+    private let stop = BarButton(symbol: "stop.fill", title: "", tooltip: "Stop recording and save ⌘R")
+
+    private var shown = false
+    private var timer: Timer?
+    private var clockTimer: Timer?
+    private var menuOpen = false
+    /// Keeps the bar up for screenshots in a test VM with no pointer
+    private let forceShow = ProcessInfo.processInfo.environment["DMB_SHOW_BAR"] != nil
+
+    init(window: NSWindow, capturer: Capturer) {
+        self.window = window
+        self.capturer = capturer
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: barHeight),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        let glass = makeGlass(cornerRadius: barRadius)
+        content = glass.content
+        toast = SavedToast()
+        super.init()
+        configure(panel)
+        let root = NSView(frame: panel.contentLayoutRect)
+        root.wantsLayer = true
+        glass.container.frame = root.bounds
+        glass.container.autoresizingMask = [.width, .height]
+        root.addSubview(glass.container)
+        panel.contentView = root
+        content.frame = root.bounds
+        build()
+
+        capturer.onChange = { [weak self] in self?.refresh() }
+        capturer.onSaved = { [weak self] in self?.toast.show($0, near: self) }
+        capturer.onError = { [weak self] in self?.toast.showError($0, near: self) }
+        toast.onClose = { [weak self] in self?.placeToast() }
+
+        let center = NotificationCenter.default
+        for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification,
+                     NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification,
+                     NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
+            center.addObserver(self, selector: #selector(windowChanged), name: name, object: window)
+        }
+        let timer = Timer(timeInterval: pollInterval, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+        refresh()
+    }
+
+    deinit {
+        timer?.invalidate()
+        clockTimer?.invalidate()
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    private func configure(_ panel: NSPanel) {
+        panel.isReleasedWhenClosed = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.collectionBehavior = [.transient, .ignoresCycle]
+        panel.alphaValue = 0
+    }
+
+    private func build() {
+        tint.wantsLayer = true
+        tint.layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.16).cgColor
+        tint.isHidden = true
+        tint.frame = content.bounds
+        tint.autoresizingMask = [.width, .height]
+        content.addSubview(tint)
+
+        track.wantsLayer = true
+        track.layer?.cornerRadius = 10
+        track.layer?.cornerCurve = .continuous
+        track.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.18).cgColor
+        content.addSubview(track)
+        for target in CaptureTarget.allCases {
+            let button = BarButton(symbol: target == .both ? "rectangle.split.2x1" : "iphone", title: "")
+            button.onClick = { [weak self] in
+                self?.choose(target)
+                self?.startPicking()
+            }
+            targetButtons[target] = button
+            track.addSubview(button)
+        }
+
+        record.iconSlot = true
+        record.addSubview(recordDot)
+        shot.onClick = { [weak self] in self?.takeScreenshot() }
+        record.onClick = { [weak self] in self?.toggleRecording() }
+        pause.onClick = { [weak self] in self?.capturer.togglePause() }
+        stop.onClick = { [weak self] in self?.toggleRecording() }
+        captures.onClick = { [weak self] in self?.showCaptures() }
+        more.onClick = { [weak self] in self?.showSettings() }
+
+        timerLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        targetLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        targetLabel.textColor = .secondaryLabelColor
+        for view in [liveDot, timerLabel, targetLabel, shot, record, pause, stop, captures, more] as [NSView] {
+            content.addSubview(view)
+        }
+    }
+
+    // MARK: Actions
+
+    func choose(_ target: CaptureTarget) {
+        guard !capturer.isRecording else { return }
+        capturer.target = target
+        ring.flash(rects: targetRects(target))
+    }
+
+    // MARK: Picking
+
+    private func startPicking() {
+        guard !capturer.isRecording, panes().count > 1 else { return }
+        pickUntil = Date().addingTimeInterval(5)
+        for (side, view) in views() {
+            view.picking = true
+            view.intercept = { [weak self] in self?.pick(side) ?? false }
+        }
+        updatePick()
+    }
+
+    private func stopPicking() {
+        guard pickUntil != nil else { return }
+        pickUntil = nil
+        for (_, view) in views() {
+            view.picking = false
+            view.intercept = nil
+        }
+        ring.pick(rects: [], parent: window)
+    }
+
+    /// A click on a phone while picking: that phone becomes the target
+    private func pick(_ side: PairSide) -> Bool {
+        guard let until = pickUntil, Date() < until else {
+            stopPicking()
+            return false
+        }
+        stopPicking()
+        choose(side == .android ? .android : .iphone)
+        return true
+    }
+
+    /// Called at each tick while picking: the phone under the pointer, else the target, is outlined
+    private func updatePick() {
+        guard let until = pickUntil else { return }
+        guard Date() < until, !capturer.isRecording else { return stopPicking() }
+        let mouse = NSEvent.mouseLocation
+        let hovered = panes().first { $0.frame.offsetBy(dx: window.frame.minX, dy: window.frame.minY).contains(mouse) }
+        let rects = hovered.map { targetRects($0.side == .android ? .android : .iphone) } ?? targetRects(capturer.target)
+        ring.pick(rects: rects, parent: window)
+    }
+
+    func takeScreenshot(_ target: CaptureTarget? = nil) {
+        do { try capturer.screenshot(target) } catch { toast.showError(error.localizedDescription, near: self) }
+    }
+
+    func toggleRecording() {
+        stopPicking()
+        if capturer.isRecording {
+            capturer.stopRecording()
+        } else {
+            do { try capturer.startRecording() } catch { toast.showError(error.localizedDescription, near: self) }
+        }
+    }
+
+    // MARK: State
+
+    /// The window's phones on screen, for the target's ring
+    private func targetRects(_ target: CaptureTarget) -> [NSRect] {
+        let all = panes()
+        let sides = target.sides(from: all.map(\.side))
+        return all.filter { sides.contains($0.side) }.map { $0.frame.offsetBy(dx: window.frame.minX, dy: window.frame.minY) }
+    }
+
+    /// Short names for the target buttons: each phone's first word (`Pixel`, `iPhone`)
+    private func shortTitle(_ side: PairSide) -> String {
+        let title = panes().first { $0.side == side }?.title ?? (side == .android ? "Android" : "iPhone")
+        return title.split(separator: " ").first.map(String.init) ?? title
+    }
+
+    private func refresh() {
+        let recording = capturer.isRecording
+        tint.isHidden = !recording
+        let sides = panes().map(\.side)
+        for (target, button) in targetButtons {
+            button.selected = capturer.target == target
+            switch target {
+            case .both: button.setTitle("Both")
+            case .android: button.setTitle(shortTitle(.android))
+            case .iphone: button.setTitle(shortTitle(.iphone))
+            }
+            button.isHidden = target != .both && !sides.contains(target == .android ? .android : .iphone)
+        }
+        // A window of one phone has nothing to choose
+        track.isHidden = recording || sides.count < 2
+        record.isHidden = recording
+        pause.isHidden = !recording
+        stop.isHidden = !recording
+        liveDot.isHidden = !recording
+        timerLabel.isHidden = !recording
+        targetLabel.isHidden = !recording
+        liveDot.pulsing = recording && !capturer.isPaused
+        pause.setSymbol(capturer.isPaused ? "play.fill" : "pause.fill")
+        pause.toolTip = capturer.isPaused ? "Resume ⌥⌘R" : "Pause ⌥⌘R"
+        stop.tint = .systemRed
+        if let target = capturer.recordingTarget {
+            targetLabel.stringValue = target == .both ? "Both" : shortTitle(target == .android ? .android : .iphone)
+        }
+        captures.badge = capturer.unseen
+        if recording {
+            updateClock()
+            if clockTimer == nil {
+                let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.updateClock() }
+                RunLoop.main.add(timer, forMode: .common)
+                clockTimer = timer
+            }
+        } else {
+            clockTimer?.invalidate()
+            clockTimer = nil
+        }
+        ring.recording(rects: recording ? targetRects(capturer.recordingTarget ?? .both) : [], parent: window)
+        layout()
+    }
+
+    private func updateClock() {
+        timerLabel.stringValue = clock(capturer.elapsed)
+        timerLabel.sizeToFit()
+        layout()
+    }
+
+    // MARK: Layout
+
+    /// The phones' union on screen
+    private var phones: NSRect {
+        let rects = panes().map { $0.frame.offsetBy(dx: window.frame.minX, dy: window.frame.minY) }
+        return rects.dropFirst().reduce(rects.first ?? window.frame) { $0.union($1) }
+    }
+
+    /// The bar spans the phones edge to edge, just under them; with no room
+    /// under them on the screen it sits over their bottom edge
+    var barFrame: NSRect {
+        let under = phones
+        let width = max(under.width, minimumWidth)
+        var frame = NSRect(x: (under.midX - width / 2).rounded(), y: under.minY - barGap - barHeight,
+                           width: width, height: barHeight)
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+            if frame.minY < visible.minY { frame.origin.y = under.minY + barGap }
+            frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
+        }
+        return frame
+    }
+
+    private var compact: Bool { phones.width < 560 }
+    private var minimumWidth: CGFloat { compact ? 300 : 0 }
+
+    private func layout() {
+        let compact = self.compact
+        for button in [shot, record, captures, more, pause, stop] + Array(targetButtons.values) { button.compact = compact }
+        let size = barFrame.size
+        let y = ((size.height - BarButton.height) / 2).rounded()
+        // Left group
+        var x = barPadding
+        if !track.isHidden {
+            var tx: CGFloat = 0
+            for target in CaptureTarget.allCases {
+                guard let button = targetButtons[target], !button.isHidden else { continue }
+                button.frame.origin = NSPoint(x: tx, y: 0)
+                tx += button.frame.width
+            }
+            track.frame = NSRect(x: x, y: y, width: tx, height: BarButton.height)
+            x += tx
+        }
+        if !liveDot.isHidden {
+            x += 8
+            liveDot.frame.origin = NSPoint(x: x, y: (size.height - 9) / 2)
+            x += 9 + 8
+            timerLabel.sizeToFit()
+            timerLabel.frame.origin = NSPoint(x: x, y: (size.height - timerLabel.frame.height) / 2)
+            x += timerLabel.frame.width
+            if !compact {
+                targetLabel.isHidden = false
+                targetLabel.sizeToFit()
+                x += 8
+                targetLabel.frame.origin = NSPoint(x: x, y: (size.height - targetLabel.frame.height) / 2)
+                x += targetLabel.frame.width
+            } else {
+                targetLabel.isHidden = true
+            }
+        }
+        let leftEnd = x
+        // Right group, from the right edge
+        var rx = size.width - barPadding
+        for button in [more, captures] {
+            rx -= button.frame.width
+            button.frame.origin = NSPoint(x: rx, y: y)
+        }
+        let rightStart = rx
+        // Middle group, centered, kept between the two
+        let middle = ([shot, record, pause, stop] as [BarButton]).filter { !$0.isHidden }
+        let middleWidth = middle.map(\.frame.width).reduce(0, +) + CGFloat(max(0, middle.count - 1)) * 4
+        var mx = ((size.width - middleWidth) / 2).rounded()
+        mx = min(max(mx, leftEnd + 8), rightStart - 8 - middleWidth)
+        for button in middle {
+            button.frame.origin = NSPoint(x: mx, y: y)
+            mx += button.frame.width + 4
+        }
+        // Record's dot sits where an icon would
+        recordDot.frame.origin = NSPoint(x: (record.icon.frame.midX - 6).rounded(), y: (record.icon.frame.midY - 6).rounded())
+        if shown { panel.setFrame(barFrame, display: true) }
+    }
+
+    // MARK: Showing
+
+    @objc private func windowChanged() {
+        if shown { panel.setFrame(barFrame, display: true) }
+        placeToast()
+        refresh()
+    }
+
+    private var canShow: Bool {
+        window.isVisible && !window.isMiniaturized && !window.styleMask.contains(.fullScreen) && !panes().isEmpty
+    }
+
+    private func tick() {
+        guard canShow else {
+            if shown { hide() }
+            return
+        }
+        let mouse = NSEvent.mouseLocation
+        let top = NSWindow.windowNumber(at: mouse, belowWindowWithWindowNumber: 0)
+        let ours = [window.windowNumber, panel.windowNumber, toast.panel.windowNumber]
+        let overWindow = window.frame.contains(mouse) && ours.contains(top)
+        let overBar = shown && panel.frame.insetBy(dx: -4, dy: -barGap).contains(mouse)
+        let overToast = toast.isShown && toast.panel.frame.contains(mouse)
+        let want = overWindow || overBar || overToast || capturer.isRecording || menuOpen || forceShow
+        if want && !shown { show() } else if !want && shown { hide() }
+        if shown && panel.level != window.level { panel.level = window.level }
+        updatePick()
+    }
+
+    private func show() {
+        shown = true
+        layout()
+        panel.setFrame(barFrame, display: true)
+        panel.level = window.level
+        panel.ignoresMouseEvents = false
+        if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
+        panel.orderFront(nil)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = fade
+            panel.animator().alphaValue = 1
+        }
+    }
+
+    private func hide() {
+        shown = false
+        panel.ignoresMouseEvents = true
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = fade
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            guard let self, !self.shown else { return }
+            self.window.removeChildWindow(self.panel)
+            self.panel.orderOut(nil)
+        })
+    }
+
+    /// Where the saved thumbnail goes: under the bar at its right end, or
+    /// above it when the bar sits low on the screen
+    func toastOrigin(for size: NSSize) -> NSPoint {
+        let bar = barFrame
+        var origin = NSPoint(x: bar.maxX - size.width, y: bar.minY - barGap - size.height)
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+            if origin.y < visible.minY { origin.y = bar.maxY + barGap }
+            origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
+        }
+        return origin
+    }
+
+    var parentWindow: NSWindow { window }
+
+    private func placeToast() { toast.reposition(near: self) }
+
+    // MARK: Test hook
+
+    /// With `DMB_CAPTURE_TEST` set, `ui …` lines on the capture socket drive
+    /// the bar in a test VM, where no pointer reaches it
+    static let testing = ProcessInfo.processInfo.environment["DMB_CAPTURE_TEST"] != nil
+
+    func test(_ words: [String]) -> String {
+        func seconds(_ i: Int) -> CMTime? { i < words.count ? Double(words[i]).map { CMTime(seconds: $0, preferredTimescale: 600) } : nil }
+        switch words.first ?? "" {
+        case "captures": DispatchQueue.main.async { self.showCaptures() }
+        case "settings": DispatchQueue.main.async { self.showSettings() }
+        case "close":
+            openMenu?.cancelTracking()
+            toast.dismiss()
+            toast.trim?.close()
+        case "target":
+            guard words.count > 1, let target = CaptureTarget(argument: words[1]) else { return "error use ui target both|android|iphone" }
+            choose(target)
+        case "pause": capturer.togglePause()
+        case "state":
+            return "ok recording=\(capturer.isRecording) paused=\(capturer.isPaused) tint=\(!tint.isHidden) bar=\(shown) "
+                + "target=\(capturer.target.rawValue) frame=\(NSStringFromRect(panel.frame)) toast=\(toast.isShown)"
+        case "pick":
+            // `ui pick` starts picking as a target button does; `ui pick android` clicks that phone
+            if words.count > 1, let side = CaptureTarget(argument: words[1]), side != .both {
+                return pick(side == .android ? .android : .iphone) ? "ok picked" : "ok not picking"
+            }
+            choose(capturer.target)
+            startPicking()
+        case "touch":
+            // `ui touch android 0.5 0.3 down|up`: a touch at that point, 0 to 1 from the top left
+            guard words.count > 4, let side = CaptureTarget(argument: words[1]), let x = Double(words[2]), let y = Double(words[3]),
+                  let view = views().first(where: { ($0.side == .android) == (side == .android) })?.view
+            else { return "error use ui touch android|iphone <x> <y> down|up" }
+            view.setTouch(CGPoint(x: x, y: y), down: words[4] == "down")
+        case "error": toast.showError(CaptureError.noFrames.localizedDescription, near: self)
+        case "trim": toast.openTrim()
+        case "trim-save":
+            guard let from = seconds(1), let to = seconds(2), let trim = toast.trim else { return "error use ui trim-save <from> <to> with Trim open" }
+            trim.save(from: from, to: to)
+        default: return "error use ui captures|settings|close|target|pause|error|trim|trim-save"
+        }
+        return "ok"
+    }
+
+    // MARK: Menus
+
+    private func popUp(_ menu: NSMenu, under button: NSView) {
+        toast.dismiss()
+        menu.delegate = self
+        // The content is flipped: below the button is past its maxY. With no
+        // room under the bar on the screen, the menu opens above it.
+        var point = NSPoint(x: button.frame.minX, y: button.frame.maxY + barPadding + 4)
+        // A menu that would pass the bar's right end lines up with its button's right edge
+        if point.x + menu.size.width > content.bounds.width { point.x = max(0, button.frame.maxX - menu.size.width) }
+        if let visible = (panel.screen ?? window.screen ?? NSScreen.main)?.visibleFrame,
+           panel.frame.minY - 4 - menu.size.height < visible.minY {
+            point.y = button.frame.minY - barPadding - 4 - menu.size.height
+        }
+        openMenu = menu
+        menu.popUp(positioning: nil, at: point, in: content)
+    }
+
+    private weak var openMenu: NSMenu?
+
+    func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
+    func menuDidClose(_ menu: NSMenu) { menuOpen = false }
+
+    func showCaptures() {
+        if !shown { show() }
+        capturer.markSeen()
+        popUp(capturesMenu(), under: captures)
+    }
+
+    private func capturesMenu() -> NSMenu {
+        let menu = NSMenu(title: "Captures")
+        if #available(macOS 14.0, *) { menu.addItem(.sectionHeader(title: "Captures")) }
+        let recent = capturer.recent()
+        if recent.isEmpty {
+            let empty = NSMenuItem(title: "No captures yet", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+        }
+        for url in recent {
+            let item = NSMenuItem(title: url.deletingPathExtension().lastPathComponent, action: #selector(openCapture(_:)),
+                                  keyEquivalent: "")
+            item.target = self
+            item.representedObject = url
+            item.image = CaptureThumbnails.shared.image(for: url, size: 44)
+            item.toolTip = CaptureNames.short(url)
+            if #available(macOS 14.4, *) {
+                item.subtitle = url.pathExtension.lowercased() == "mp4" ? "Recording" : "Screenshot"
+            }
+            menu.addItem(item)
+            let reveal = NSMenuItem(title: "Show \(url.lastPathComponent) in Finder", action: #selector(revealCapture(_:)),
+                                    keyEquivalent: "")
+            reveal.target = self
+            reveal.representedObject = url
+            reveal.isAlternate = true
+            reveal.keyEquivalentModifierMask = .option
+            reveal.image = item.image
+            menu.addItem(reveal)
+        }
+        menu.addItem(.separator())
+        let all = NSMenuItem(title: "Show All in Finder", action: #selector(showFolder), keyEquivalent: "")
+        all.target = self
+        all.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+        if #available(macOS 14.4, *) { all.subtitle = CaptureNames.short(capturer.settings.folder) }
+        menu.addItem(all)
+        return menu
+    }
+
+    @objc private func openCapture(_ item: NSMenuItem) {
+        guard let url = item.representedObject as? URL else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func revealCapture(_ item: NSMenuItem) {
+        guard let url = item.representedObject as? URL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    @objc private func showFolder() {
+        let folder = capturer.settings.folder
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(folder)
+    }
+
+    func showSettings() {
+        if !shown { show() }
+        popUp(settingsMenu(), under: more)
+    }
+
+    private func settingsMenu() -> NSMenu {
+        let menu = NSMenu(title: "Capture settings")
+        let settings = capturer.settings
+        func header(_ title: String) {
+            if #available(macOS 14.0, *) { menu.addItem(.sectionHeader(title: title)) } else {
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.isEnabled = false
+                menu.addItem(item)
+            }
+        }
+        func add(_ title: String, _ action: Selector, on: Bool? = nil, symbol: String? = nil, tag: Int = 0) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.tag = tag
+            if let on { item.state = on ? .on : .off }
+            if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+            menu.addItem(item)
+        }
+        header("Capture")
+        add("Show Touches in Recordings", #selector(toggleTouches), on: settings.showTouches)
+        add("Record the Window Frame and Shadow", #selector(toggleFramed), on: settings.framed)
+        header("Save To")
+        add(CaptureNames.short(settings.dayFolder()), #selector(showFolder), symbol: "folder")
+        add("Change…", #selector(changeFolder))
+        header("Video")
+        let format = NSMenuItem(title: "MP4, H.264, phone resolution", action: nil, keyEquivalent: "")
+        format.image = NSImage(systemSymbolName: "film", accessibilityDescription: nil)
+        format.isEnabled = false
+        menu.addItem(format)
+        add("60 fps", #selector(setFPS(_:)), on: settings.fps == 60, tag: 60)
+        add("30 fps", #selector(setFPS(_:)), on: settings.fps == 30, tag: 30)
+        return menu
+    }
+
+    @objc private func toggleTouches() { capturer.settings.showTouches.toggle() }
+    @objc private func toggleFramed() { capturer.settings.framed.toggle() }
+    @objc private func setFPS(_ item: NSMenuItem) { capturer.settings.fps = item.tag }
+
+    @objc private func changeFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Save Here"
+        panel.message = "Screenshots and recordings go in a folder per day inside this one."
+        panel.directoryURL = capturer.settings.folder
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.capturer.settings.folder = url
+        }
+    }
+}
+
+/// The red ring around the phones being recorded, outside their panes so it
+/// never shows in the video; a blue one flashes round a newly chosen target
+final class CaptureRing {
+    private let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                backing: .buffered, defer: true)
+    private let view = RingDrawing()
+    private weak var parent: NSWindow?
+    private var flashUntil = Date.distantPast
+    private var recordingRects: [NSRect] = []
+    /// The phones a click would pick, outlined while picking
+    private var pickRects: [NSRect] = []
+
+    init() {
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.transient, .ignoresCycle]
+        panel.contentView = view
+    }
+
+    func recording(rects: [NSRect], parent: NSWindow) {
+        self.parent = parent
+        recordingRects = rects
+        update()
+    }
+
+    func flash(rects: [NSRect]) {
+        guard recordingRects.isEmpty, let parent = parent ?? NSApp.windows.first(where: { $0 is MirrorWindow }) else { return }
+        self.parent = parent
+        flashUntil = Date().addingTimeInterval(1.2)
+        draw(rects, color: .controlAccentColor)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.25) { [weak self] in
+            guard let self, Date() >= self.flashUntil else { return }
+            self.update()
+        }
+    }
+
+    /// Outlines `rects` until `pick([])`; a recording's ring wins
+    func pick(rects: [NSRect], parent: NSWindow) {
+        self.parent = parent
+        guard rects != pickRects else { return }
+        pickRects = rects
+        if Date() >= flashUntil { update() }
+    }
+
+    private func update() {
+        if !recordingRects.isEmpty {
+            draw(recordingRects, color: .systemRed)
+        } else if !pickRects.isEmpty {
+            draw(pickRects, color: .controlAccentColor)
+        } else {
+            close()
+        }
+    }
+
+    private func draw(_ rects: [NSRect], color: NSColor) {
+        guard let parent, let first = rects.first else { close(); return }
+        let inset: CGFloat = -7
+        let union = rects.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: inset - 3, dy: inset - 3)
+        panel.setFrame(union, display: false)
+        view.rects = rects.map { $0.offsetBy(dx: -union.minX, dy: -union.minY).insetBy(dx: inset, dy: inset) }
+        view.color = color
+        view.needsDisplay = true
+        panel.level = parent.level
+        if panel.parent == nil { parent.addChildWindow(panel, ordered: .below) }
+        panel.orderFront(nil)
+    }
+
+    private func close() {
+        parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+    }
+}
+
+private final class RingDrawing: NSView {
+    var rects: [NSRect] = []
+    var color: NSColor = .systemRed
+
+    override func draw(_ dirtyRect: NSRect) {
+        color.setStroke()
+        // One ring round the pair, as one recording; one round a phone alone
+        let union = rects.dropFirst().reduce(rects.first ?? .zero) { $0.union($1) }
+        let path = NSBezierPath(roundedRect: union, xRadius: min(union.width, union.height) * 0.09,
+                                yRadius: min(union.width, union.height) * 0.09)
+        path.lineWidth = 3
+        path.stroke()
+    }
+}
+
+/// Small pictures of saved captures for the Captures menu, made once
+final class CaptureThumbnails {
+    static let shared = CaptureThumbnails()
+    private var cache: [String: NSImage] = [:]
+
+    /// The capture's first frame fitted and centered in a `size` square, so
+    /// rows of portrait and landscape captures line up
+    func image(for url: URL, size: CGFloat) -> NSImage? {
+        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+        let key = "\(url.path)|\(size)|\(modified.timeIntervalSince1970)"
+        if let cached = cache[key] { return cached }
+        var picture: CGImage?
+        if url.pathExtension.lowercased() == "mp4" {
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: size * 4, height: size * 4)
+            picture = try? generator.copyCGImage(at: .zero, actualTime: nil)
+        } else if let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
+            picture = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: size * 4,
+            ] as CFDictionary)
+        }
+        guard let picture, picture.width > 0, picture.height > 0 else { return nil }
+        let scale = size / CGFloat(max(picture.width, picture.height))
+        let fitted = NSSize(width: (CGFloat(picture.width) * scale).rounded(), height: (CGFloat(picture.height) * scale).rounded())
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            let frame = NSRect(x: ((rect.width - fitted.width) / 2).rounded(), y: ((rect.height - fitted.height) / 2).rounded(),
+                               width: fitted.width, height: fitted.height)
+            NSBezierPath(roundedRect: frame, xRadius: 3, yRadius: 3).addClip()
+            NSGraphicsContext.current?.cgContext.draw(picture, in: frame)
+            return true
+        }
+        cache[key] = image
+        return image
+    }
+}

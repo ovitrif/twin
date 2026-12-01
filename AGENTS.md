@@ -111,6 +111,15 @@ screen, mouse or keyboard: drive the real popover headlessly.
   capture its windows with `screencapture -l <window id>` (wake the VM's
   display with `caffeinate -u` first); `DMB_SHOW_BAR=1` keeps the title bar
   shown for those captures.
+- Every window of Twin Mirror is in one `screencapture -l <main window id>`
+  image (the capture bar, title bar, ring, toast and open menus with it).
+  With `DMB_CAPTURE_TEST=1`, the capture socket
+  (`~/.local/state/twin/capture-<pid>.sock`) also takes `ui …` lines that do
+  what a pointer would in a locked VM: `ui captures`, `ui settings`, `ui
+  close`, `ui target <t>`, `ui pick [<phone>]`, `ui pause`, `ui touch <phone>
+  <x> <y> down|up`, `ui error`, `ui trim`, `ui trim-save <from> <to>` and `ui
+  state` (send with `echo 'ui captures' | nc -U <socket>`). Open every menu
+  and toast this way and check each window sits on the screen.
 - `dmb-hid` talks to private CoreDevice services pinned to one idevice commit;
   test input changes on a real iPhone on iOS 27+.
 - `dmb-hid --ui` (behind `twin iphone ui`) reads the accessibility audit daemon
