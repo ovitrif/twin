@@ -186,8 +186,13 @@ final class SavedToast: NSObject {
 
     func openTrim() {
         guard let capture, capture.kind == .recording else { return }
+        openTrim(url: capture.url)
+    }
+
+    func openTrim(url: URL) {
         dismiss()
-        trim = TrimWindow(url: capture.url) { [weak self] in self?.trim = nil }
+        trim?.close()
+        trim = TrimWindow(url: url) { [weak self] in self?.trim = nil }
     }
 }
 

@@ -16,7 +16,7 @@ private let barPadding: CGFloat = 6
 private let pollInterval = 1.0 / 15
 private let fade = 0.15
 
-final class CaptureBar: NSObject, NSMenuDelegate {
+final class CaptureBar: NSObject {
     private let window: NSWindow
     let capturer: Capturer
     /// The phones' frames in the window and their titles, left to right
@@ -31,6 +31,7 @@ final class CaptureBar: NSObject, NSMenuDelegate {
     private let glass: NSView
     private let tint = TintOverlay(cornerRadius: barRadius)
     private let toast: SavedToast
+    private let capturesPopover = CapturesPopover()
     private let settingsPopover = CaptureSettingsPopover()
     private let ring = CaptureRing()
 
@@ -55,7 +56,6 @@ final class CaptureBar: NSObject, NSMenuDelegate {
     private var tinted = false
     private var timer: Timer?
     private var clockTimer: Timer?
-    private var menuOpen = false
     /// Keeps the bar up for screenshots in a test VM with no pointer
     private let forceShow = ProcessInfo.processInfo.environment["DMB_SHOW_BAR"] != nil
 
@@ -86,6 +86,9 @@ final class CaptureBar: NSObject, NSMenuDelegate {
         capturer.onSaved = { [weak self] in self?.toast.show($0, near: self) }
         capturer.onError = { [weak self] in self?.toast.showError($0, near: self) }
         toast.onClose = { [weak self] in self?.placeToast() }
+        capturesPopover.onOpenFolder = { [weak self] in self?.showFolder() }
+        capturesPopover.onTrim = { [weak self] url in self?.toast.openTrim(url: url) }
+        capturesPopover.onClose = { [weak self] in self?.captures.selected = false }
         settingsPopover.onOpenFolder = { [weak self] in self?.showFolder() }
         settingsPopover.onChangeFolder = { [weak self] in self?.changeFolder() }
         settingsPopover.onClose = { [weak self] in self?.more.selected = false }
@@ -222,6 +225,7 @@ final class CaptureBar: NSObject, NSMenuDelegate {
 
     func toggleRecording() {
         stopPicking()
+        capturesPopover.dismiss()
         settingsPopover.dismiss()
         if capturer.isRecording {
             capturer.stopRecording()
@@ -437,11 +441,13 @@ final class CaptureBar: NSObject, NSMenuDelegate {
         }
         let mouse = NSEvent.mouseLocation
         let top = NSWindow.windowNumber(at: mouse, belowWindowWithWindowNumber: 0)
-        let ours = [window.windowNumber, panel.windowNumber, toast.panel.windowNumber, settingsPopover.panel.windowNumber]
+        let ours = [window.windowNumber, panel.windowNumber, toast.panel.windowNumber,
+                    capturesPopover.panel.windowNumber, settingsPopover.panel.windowNumber]
         let overWindow = window.frame.contains(mouse) && ours.contains(top)
         let overBar = shown && panel.frame.insetBy(dx: -4, dy: -barGap).contains(mouse)
         let overToast = toast.isShown && toast.panel.frame.contains(mouse)
-        let want = overWindow || overBar || overToast || capturer.isRecording || menuOpen || settingsPopover.isShown || forceShow
+        let want = overWindow || overBar || overToast || capturer.isRecording
+            || capturesPopover.isShown || settingsPopover.isShown || forceShow
         if want && !shown { show() } else if !want && shown { hide() }
         if shown && panel.level != window.level { panel.level = window.level }
         updatePick()
@@ -463,6 +469,7 @@ final class CaptureBar: NSObject, NSMenuDelegate {
 
     private func hide() {
         shown = false
+        capturesPopover.dismiss()
         settingsPopover.dismiss()
         panel.ignoresMouseEvents = true
         NSAnimationContext.runAnimationGroup({ context in
@@ -503,7 +510,7 @@ final class CaptureBar: NSObject, NSMenuDelegate {
         case "captures": DispatchQueue.main.async { self.showCaptures() }
         case "settings": DispatchQueue.main.async { self.showSettings() }
         case "close":
-            openMenu?.cancelTracking()
+            capturesPopover.dismiss()
             settingsPopover.dismiss()
             toast.dismiss()
             toast.trim?.close()
@@ -538,94 +545,20 @@ final class CaptureBar: NSObject, NSMenuDelegate {
         return "ok"
     }
 
-    // MARK: Menus
-
-    private func popUp(_ menu: NSMenu, under button: NSView) {
-        toast.dismiss()
-        menu.delegate = self
-        // The content is flipped: below the button is past its maxY. With no
-        // room under the bar on the screen, the menu opens above it.
-        // The menu's size counts the hidden ⌥ alternates; measure what shows
-        let size = shownSize(menu)
-        var point = NSPoint(x: button.frame.minX, y: button.frame.maxY + barPadding + 4)
-        // A menu that would pass the bar's right end lines up with its button's right edge
-        if point.x + size.width > content.bounds.width { point.x = max(0, button.frame.maxX - size.width) }
-        if let visible = (panel.screen ?? window.screen ?? NSScreen.main)?.visibleFrame,
-           panel.frame.minY - 4 - size.height < visible.minY {
-            point.y = button.frame.minY - barPadding - 4 - size.height
-        }
-        openMenu = menu
-        menu.popUp(positioning: nil, at: point, in: content)
-    }
-
-    private weak var openMenu: NSMenu?
-
-    /// The menu's size without its ⌥ alternates, taken out for the measure
-    /// and put back where they were
-    private func shownSize(_ menu: NSMenu) -> NSSize {
-        let alternates = menu.items.enumerated().filter { $0.element.isAlternate }
-        for (_, item) in alternates.reversed() { menu.removeItem(item) }
-        let size = menu.size
-        for (index, item) in alternates { menu.insertItem(item, at: index) }
-        return size
-    }
-
-    func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
-    func menuDidClose(_ menu: NSMenu) { menuOpen = false }
+    // MARK: Popovers
 
     func showCaptures() {
+        if capturesPopover.isShown {
+            capturesPopover.dismiss()
+            return
+        }
         settingsPopover.dismiss()
+        toast.dismiss()
         if !shown { show() }
         capturer.markSeen()
-        popUp(capturesMenu(), under: captures)
-    }
-
-    private func capturesMenu() -> NSMenu {
-        let menu = NSMenu(title: "Captures")
-        if #available(macOS 14.0, *) { menu.addItem(.sectionHeader(title: "Captures")) }
-        let recent = capturer.recent()
-        if recent.isEmpty {
-            let empty = NSMenuItem(title: "No captures yet", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            menu.addItem(empty)
-        }
-        for url in recent {
-            let item = NSMenuItem(title: url.deletingPathExtension().lastPathComponent, action: #selector(openCapture(_:)),
-                                  keyEquivalent: "")
-            item.target = self
-            item.representedObject = url
-            item.image = CaptureThumbnails.shared.image(for: url, size: 44)
-            item.toolTip = CaptureNames.short(url)
-            if #available(macOS 14.4, *) {
-                item.subtitle = url.pathExtension.lowercased() == "mp4" ? "Recording" : "Screenshot"
-            }
-            menu.addItem(item)
-            let reveal = NSMenuItem(title: "Show \(url.lastPathComponent) in Finder", action: #selector(revealCapture(_:)),
-                                    keyEquivalent: "")
-            reveal.target = self
-            reveal.representedObject = url
-            reveal.isAlternate = true
-            reveal.keyEquivalentModifierMask = .option
-            reveal.image = item.image
-            menu.addItem(reveal)
-        }
-        menu.addItem(.separator())
-        let all = NSMenuItem(title: "Show All in Finder", action: #selector(showFolder), keyEquivalent: "")
-        all.target = self
-        all.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
-        if #available(macOS 14.4, *) { all.subtitle = CaptureNames.short(capturer.settings.folder) }
-        menu.addItem(all)
-        return menu
-    }
-
-    @objc private func openCapture(_ item: NSMenuItem) {
-        guard let url = item.representedObject as? URL else { return }
-        NSWorkspace.shared.open(url)
-    }
-
-    @objc private func revealCapture(_ item: NSMenuItem) {
-        guard let url = item.representedObject as? URL else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+        captures.selected = true
+        capturesPopover.show(recent: capturer.recent(), folder: capturer.settings.folder,
+                             near: captures, in: panel, parent: window)
     }
 
     @objc private func showFolder() {
@@ -639,7 +572,7 @@ final class CaptureBar: NSObject, NSMenuDelegate {
             settingsPopover.dismiss()
             return
         }
-        openMenu?.cancelTracking()
+        capturesPopover.dismiss()
         toast.dismiss()
         if !shown { show() }
         settingsPopover.sync(from: capturer.settings) { [weak self] mutate in
