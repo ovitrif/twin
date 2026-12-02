@@ -31,11 +31,14 @@ final class CaptureBar: NSObject, NSMenuDelegate {
     private let glass: NSView
     private let tint = TintOverlay(cornerRadius: barRadius)
     private let toast: SavedToast
+    private let settingsPopover = CaptureSettingsPopover()
     private let ring = CaptureRing()
 
     // Idle
     private var targetButtons: [CaptureTarget: BarButton] = [:]
     private let track = NSView()
+    private let trackPill = CALayer()
+    private var lastPillTarget: CaptureTarget?
     private let shot = BarButton(symbol: "camera", title: "Shot", hint: "⌘S", tooltip: "Screenshot ⌘S")
     private let record = BarButton(symbol: nil, title: "Record", hint: "⌘R", tooltip: "Record ⌘R")
     private let recordDot = RecordDot(frame: NSRect(x: 0, y: 0, width: 12, height: 12))
@@ -83,6 +86,11 @@ final class CaptureBar: NSObject, NSMenuDelegate {
         capturer.onSaved = { [weak self] in self?.toast.show($0, near: self) }
         capturer.onError = { [weak self] in self?.toast.showError($0, near: self) }
         toast.onClose = { [weak self] in self?.placeToast() }
+        settingsPopover.onOpenFolder = { [weak self] in self?.showFolder() }
+        settingsPopover.onChangeFolder = { [weak self] in self?.changeFolder() }
+        settingsPopover.onClose = { [weak self] in self?.more.selected = false }
+        ring.cornerRatio = { [weak self] in self?.capturer.cornerRatio() ?? 0.14 }
+        ring.allPanes = { [weak self] in self?.targetRects(.both) ?? [] }
 
         let center = NotificationCenter.default
         for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification,
@@ -118,6 +126,10 @@ final class CaptureBar: NSObject, NSMenuDelegate {
         track.layer?.cornerRadius = 10
         track.layer?.cornerCurve = .continuous
         track.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.18).cgColor
+        trackPill.cornerRadius = 8.5
+        trackPill.cornerCurve = .continuous
+        trackPill.backgroundColor = NSColor.labelColor.withAlphaComponent(0.18).cgColor
+        track.layer?.addSublayer(trackPill)
         content.addSubview(track)
         for target in CaptureTarget.allCases {
             // The Pixel and the iPhone get different phones, so the icons tell them apart without labels
@@ -127,6 +139,7 @@ final class CaptureBar: NSObject, NSMenuDelegate {
             case .iphone: "iphone"
             }
             let button = BarButton(symbol: symbol, title: "")
+            button.suppressSelectionFill = true
             button.onClick = { [weak self] in
                 self?.choose(target)
                 self?.startPicking()
@@ -209,6 +222,7 @@ final class CaptureBar: NSObject, NSMenuDelegate {
 
     func toggleRecording() {
         stopPicking()
+        settingsPopover.dismiss()
         if capturer.isRecording {
             capturer.stopRecording()
         } else {
@@ -318,7 +332,7 @@ final class CaptureBar: NSObject, NSMenuDelegate {
         for button in allButtons { button.compact = false }
         var left: CGFloat = 0
         if !track.isHidden {
-            left += CaptureTarget.allCases.compactMap { targetButtons[$0] }.filter { !$0.isHidden }.map(\.frame.width).reduce(0, +)
+            left += 4 + CaptureTarget.allCases.compactMap { targetButtons[$0] }.filter { !$0.isHidden }.map(\.frame.width).reduce(0, +)
         }
         if !liveDot.isHidden {
             timerLabel.sizeToFit()
@@ -339,14 +353,16 @@ final class CaptureBar: NSObject, NSMenuDelegate {
         // Left group
         var x = barPadding
         if !track.isHidden {
-            var tx: CGFloat = 0
+            var tx: CGFloat = 2
             for target in CaptureTarget.allCases {
                 guard let button = targetButtons[target], !button.isHidden else { continue }
                 button.frame.origin = NSPoint(x: tx, y: 0)
                 tx += button.frame.width
             }
-            track.frame = NSRect(x: x, y: y, width: tx, height: BarButton.height)
-            x += tx
+            track.frame = NSRect(x: x, y: y, width: tx + 2, height: BarButton.height)
+            updateTrackPill(animated: lastPillTarget != nil && lastPillTarget != capturer.target)
+            lastPillTarget = capturer.target
+            x += tx + 2
         }
         if !liveDot.isHidden {
             x += 8
@@ -387,6 +403,21 @@ final class CaptureBar: NSObject, NSMenuDelegate {
         if shown { panel.setFrame(barFrame, display: true) }
     }
 
+    private func updateTrackPill(animated: Bool) {
+        guard let active = targetButtons[capturer.target], !active.isHidden else {
+            trackPill.isHidden = true
+            return
+        }
+        trackPill.isHidden = false
+        let targetFrame = active.frame.insetBy(dx: 0, dy: 2)
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        CATransaction.setAnimationDuration(0.22)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.2, 1))
+        trackPill.frame = targetFrame
+        CATransaction.commit()
+    }
+
     // MARK: Showing
 
     @objc private func windowChanged() {
@@ -406,11 +437,11 @@ final class CaptureBar: NSObject, NSMenuDelegate {
         }
         let mouse = NSEvent.mouseLocation
         let top = NSWindow.windowNumber(at: mouse, belowWindowWithWindowNumber: 0)
-        let ours = [window.windowNumber, panel.windowNumber, toast.panel.windowNumber]
+        let ours = [window.windowNumber, panel.windowNumber, toast.panel.windowNumber, settingsPopover.panel.windowNumber]
         let overWindow = window.frame.contains(mouse) && ours.contains(top)
         let overBar = shown && panel.frame.insetBy(dx: -4, dy: -barGap).contains(mouse)
         let overToast = toast.isShown && toast.panel.frame.contains(mouse)
-        let want = overWindow || overBar || overToast || capturer.isRecording || menuOpen || forceShow
+        let want = overWindow || overBar || overToast || capturer.isRecording || menuOpen || settingsPopover.isShown || forceShow
         if want && !shown { show() } else if !want && shown { hide() }
         if shown && panel.level != window.level { panel.level = window.level }
         updatePick()
@@ -432,6 +463,7 @@ final class CaptureBar: NSObject, NSMenuDelegate {
 
     private func hide() {
         shown = false
+        settingsPopover.dismiss()
         panel.ignoresMouseEvents = true
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = fade
@@ -472,6 +504,7 @@ final class CaptureBar: NSObject, NSMenuDelegate {
         case "settings": DispatchQueue.main.async { self.showSettings() }
         case "close":
             openMenu?.cancelTracking()
+            settingsPopover.dismiss()
             toast.dismiss()
             toast.trim?.close()
         case "target":
@@ -541,6 +574,7 @@ final class CaptureBar: NSObject, NSMenuDelegate {
     func menuDidClose(_ menu: NSMenu) { menuOpen = false }
 
     func showCaptures() {
+        settingsPopover.dismiss()
         if !shown { show() }
         capturer.markSeen()
         popUp(capturesMenu(), under: captures)
@@ -601,47 +635,20 @@ final class CaptureBar: NSObject, NSMenuDelegate {
     }
 
     func showSettings() {
+        if settingsPopover.isShown {
+            settingsPopover.dismiss()
+            return
+        }
+        openMenu?.cancelTracking()
+        toast.dismiss()
         if !shown { show() }
-        popUp(settingsMenu(), under: more)
-    }
-
-    private func settingsMenu() -> NSMenu {
-        let menu = NSMenu(title: "Capture settings")
-        let settings = capturer.settings
-        func header(_ title: String) {
-            if #available(macOS 14.0, *) { menu.addItem(.sectionHeader(title: title)) } else {
-                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                item.isEnabled = false
-                menu.addItem(item)
-            }
+        settingsPopover.sync(from: capturer.settings) { [weak self] mutate in
+            guard let self else { return }
+            mutate(&self.capturer.settings)
         }
-        func add(_ title: String, _ action: Selector, on: Bool? = nil, symbol: String? = nil, tag: Int = 0) {
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-            item.target = self
-            item.tag = tag
-            if let on { item.state = on ? .on : .off }
-            if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
-            menu.addItem(item)
-        }
-        header("Capture")
-        add("Show Touches in Recordings", #selector(toggleTouches), on: settings.showTouches)
-        add("Record the Window Frame and Shadow", #selector(toggleFramed), on: settings.framed)
-        header("Save To")
-        add(CaptureNames.short(settings.dayFolder()), #selector(showFolder), symbol: "folder")
-        add("Change…", #selector(changeFolder))
-        header("Video")
-        let format = NSMenuItem(title: "MP4, H.264, phone resolution", action: nil, keyEquivalent: "")
-        format.image = NSImage(systemSymbolName: "film", accessibilityDescription: nil)
-        format.isEnabled = false
-        menu.addItem(format)
-        add("60 fps", #selector(setFPS(_:)), on: settings.fps == 60, tag: 60)
-        add("30 fps", #selector(setFPS(_:)), on: settings.fps == 30, tag: 30)
-        return menu
+        more.selected = true
+        settingsPopover.show(near: more, in: panel, parent: window)
     }
-
-    @objc private func toggleTouches() { capturer.settings.showTouches.toggle() }
-    @objc private func toggleFramed() { capturer.settings.framed.toggle() }
-    @objc private func setFPS(_ item: NSMenuItem) { capturer.settings.fps = item.tag }
 
     @objc private func changeFolder() {
         let panel = NSOpenPanel()
@@ -659,16 +666,23 @@ final class CaptureBar: NSObject, NSMenuDelegate {
 }
 
 /// The red ring around the phones being recorded, outside their panes so it
-/// never shows in the video; a blue one flashes round a newly chosen target
+/// never shows in the video; a crisp accent-blue ring glides around a chosen
+/// or hovered target with concentric continuous corners matching the phone.
 final class CaptureRing {
+    var cornerRatio: () -> CGFloat = { 0.14 }
+    var allPanes: () -> [NSRect] = { [] }
+
     private let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                 backing: .buffered, defer: true)
-    private let view = RingDrawing()
+    private let hostView = NSView()
+    private let ringLayer = CALayer()
     private weak var parent: NSWindow?
     private var flashUntil = Date.distantPast
     private var recordingRects: [NSRect] = []
     /// The phones a click would pick, outlined while picking
     private var pickRects: [NSRect] = []
+    private var isVisible = false
+    private var closeToken = 0
 
     init() {
         panel.isOpaque = false
@@ -677,7 +691,12 @@ final class CaptureRing {
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.transient, .ignoresCycle]
-        panel.contentView = view
+        hostView.wantsLayer = true
+        ringLayer.borderWidth = 2.5
+        ringLayer.cornerCurve = .continuous
+        ringLayer.opacity = 0
+        hostView.layer?.addSublayer(ringLayer)
+        panel.contentView = hostView
     }
 
     func recording(rects: [NSRect], paused: Bool = false, parent: NSWindow) {
@@ -694,7 +713,7 @@ final class CaptureRing {
         guard recordingRects.isEmpty, let parent = parent ?? NSApp.windows.first(where: { $0 is MirrorWindow }) else { return }
         self.parent = parent
         flashUntil = Date().addingTimeInterval(1.2)
-        draw(rects, color: .controlAccentColor)
+        draw(rects, color: .controlAccentColor, opacity: 1)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.25) { [weak self] in
             guard let self, Date() >= self.flashUntil else { return }
             self.update()
@@ -706,53 +725,80 @@ final class CaptureRing {
         self.parent = parent
         guard rects != pickRects else { return }
         pickRects = rects
-        if Date() >= flashUntil { update() }
+        if !rects.isEmpty || Date() >= flashUntil { update() }
     }
 
     private func update() {
         if !recordingRects.isEmpty {
-            draw(recordingRects, color: paused ? NSColor.systemRed.withAlphaComponent(0.4) : .systemRed)
+            draw(recordingRects, color: .systemRed, opacity: paused ? 0.42 : 1)
         } else if !pickRects.isEmpty {
-            draw(pickRects, color: .controlAccentColor)
+            draw(pickRects, color: .controlAccentColor, opacity: 1)
         } else {
             close()
         }
     }
 
-    private func draw(_ rects: [NSRect], color: NSColor) {
+    private func draw(_ rects: [NSRect], color: NSColor, opacity: Float) {
         guard let parent, let first = rects.first else { close(); return }
-        // Clear of the bar 10 points under the phones
-        let inset: CGFloat = -5
-        let union = rects.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: inset - 3, dy: inset - 3)
-        panel.setFrame(union, display: false)
-        view.rects = rects.map { $0.offsetBy(dx: -union.minX, dy: -union.minY).insetBy(dx: inset, dy: inset) }
-        view.color = color
-        view.needsDisplay = true
+        closeToken += 1
+        // Size the transparent overlay across all visible phones so the ring layer
+        // slides smoothly between Both, Android, and iPhone without window jumps
+        let all = allPanes()
+        let canvasBase = all.isEmpty ? rects : all
+        let margin: CGFloat = 10
+        let panelFrame = canvasBase.dropFirst().reduce(canvasBase[0]) { $0.union($1) }.insetBy(dx: -margin, dy: -margin)
+        if panel.frame != panelFrame {
+            panel.setFrame(panelFrame, display: false)
+            hostView.frame = NSRect(origin: .zero, size: panelFrame.size)
+        }
+
+        // Hug the target phone(s) 3.5 pt outside their screen edge with concentric continuous corners
+        let outset: CGFloat = 3.5
+        let targetUnion = rects.dropFirst().reduce(first) { $0.union($1) }
+        let localRect = targetUnion.offsetBy(dx: -panelFrame.minX, dy: -panelFrame.minY).insetBy(dx: -outset, dy: -outset)
+        let phoneRadius = (min(first.width, first.height) * cornerRatio()).rounded()
+        let ringRadius = phoneRadius + outset
+
         panel.level = parent.level
-        // Above the window and the bar, never under the bar's glass, which
-        // would refract its line into a red smear; it lies outside both
         if panel.parent == nil { parent.addChildWindow(panel, ordered: .above) }
         panel.orderFront(nil)
+
+        let wasVisible = isVisible
+        isVisible = true
+        if !wasVisible {
+            // Snap initial geometry before fading in so it doesn't fly in from zero
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            ringLayer.frame = localRect
+            ringLayer.cornerRadius = ringRadius
+            ringLayer.borderColor = color.cgColor
+            CATransaction.commit()
+        }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.22)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.2, 1))
+        ringLayer.frame = localRect
+        ringLayer.cornerRadius = ringRadius
+        ringLayer.borderColor = color.cgColor
+        ringLayer.opacity = opacity
+        CATransaction.commit()
     }
 
     private func close() {
-        parent?.removeChildWindow(panel)
-        panel.orderOut(nil)
-    }
-}
-
-private final class RingDrawing: NSView {
-    var rects: [NSRect] = []
-    var color: NSColor = .systemRed
-
-    override func draw(_ dirtyRect: NSRect) {
-        color.setStroke()
-        // One ring round the pair, as one recording; one round a phone alone
-        let union = rects.dropFirst().reduce(rects.first ?? .zero) { $0.union($1) }
-        let path = NSBezierPath(roundedRect: union, xRadius: min(union.width, union.height) * 0.09,
-                                yRadius: min(union.width, union.height) * 0.09)
-        path.lineWidth = 3
-        path.stroke()
+        guard isVisible else { return }
+        isVisible = false
+        closeToken += 1
+        let token = closeToken
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.18)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        CATransaction.setCompletionBlock { [weak self] in
+            guard let self, !self.isVisible, self.closeToken == token else { return }
+            self.parent?.removeChildWindow(self.panel)
+            self.panel.orderOut(nil)
+        }
+        ringLayer.opacity = 0
+        CATransaction.commit()
     }
 }
 

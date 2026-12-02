@@ -58,6 +58,8 @@ class FlippedView: NSView {
 final class BarButton: NSView {
     var onClick: (() -> Void)?
     var selected = false { didSet { needsDisplay = true; setAccessibilityValue(selected ? "selected" : nil) } }
+    /// Target buttons inside the sliding track let the track's pill draw selection
+    var suppressSelectionFill = false { didSet { needsDisplay = true } }
     var compact = false { didSet { if oldValue != compact { layoutContent() } } }
     var tint: NSColor? { didSet { icon.contentTintColor = tint ?? .labelColor; label.textColor = tint ?? .labelColor } }
     let icon = NSImageView()
@@ -68,6 +70,7 @@ final class BarButton: NSView {
     private let badgeLabel = NSTextField(labelWithString: "")
     private var hovered = false
     private var pressed = false
+    private var lastAlpha: CGFloat = 0
     static let height: CGFloat = 36
 
     init(symbol: String?, title: String, hint: String = "", tooltip: String? = nil) {
@@ -188,8 +191,146 @@ final class BarButton: NSView {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        let alpha: CGFloat = pressed ? 0.22 : selected ? 0.18 : hovered ? 0.10 : 0
-        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(alpha).cgColor
+        let alpha: CGFloat = pressed ? 0.22 : (selected && !suppressSelectionFill) ? 0.18 : hovered ? 0.11 : 0
+        let target = NSColor.labelColor.withAlphaComponent(alpha).cgColor
+        if alpha != lastAlpha, let layer {
+            let anim = CABasicAnimation(keyPath: "backgroundColor")
+            anim.fromValue = layer.presentation()?.backgroundColor ?? layer.backgroundColor
+            anim.toValue = target
+            anim.duration = pressed ? 0.08 : 0.16
+            anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(anim, forKey: "hoverFill")
+            lastAlpha = alpha
+        }
+        layer?.backgroundColor = target
+    }
+}
+
+/// Animated pill toggle switch matching Twin's green accent (#3ddc84)
+final class ToggleSwitch: NSView {
+    var isOn: Bool { didSet { if oldValue != isOn { update(animated: true) } } }
+    var onToggle: ((Bool) -> Void)?
+    private let knob = CALayer()
+    private static let onColor = NSColor(srgbRed: 61 / 255, green: 220 / 255, blue: 132 / 255, alpha: 1)
+
+    init(isOn: Bool, label: String) {
+        self.isOn = isOn
+        super.init(frame: NSRect(x: 0, y: 0, width: 38, height: 22))
+        wantsLayer = true
+        layer?.cornerRadius = 11
+        layer?.cornerCurve = .continuous
+        knob.cornerRadius = 9
+        knob.backgroundColor = NSColor.white.cgColor
+        knob.shadowColor = NSColor.black.cgColor
+        knob.shadowOpacity = 0.32
+        knob.shadowRadius = 2
+        knob.shadowOffset = CGSize(width: 0, height: -1)
+        layer?.addSublayer(knob)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.checkBox)
+        setAccessibilityLabel(label)
+        update(animated: false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseUp(with event: NSEvent) {
+        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        isOn.toggle()
+        onToggle?(isOn)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        isOn.toggle()
+        onToggle?(isOn)
+        return true
+    }
+
+    func setOn(_ value: Bool, animated: Bool = false) {
+        guard value != isOn else { return }
+        isOn = value
+        if !animated { update(animated: false) }
+    }
+
+    private func update(animated: Bool) {
+        setAccessibilityValue(isOn ? 1 : 0)
+        let bg = (isOn ? Self.onColor : NSColor.labelColor.withAlphaComponent(0.18)).cgColor
+        let knobFrame = CGRect(x: isOn ? 18 : 2, y: 2, width: 18, height: 18)
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        CATransaction.setAnimationDuration(0.18)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.2, 1))
+        layer?.backgroundColor = bg
+        knob.frame = knobFrame
+        CATransaction.commit()
+    }
+}
+
+/// Compact segmented selector with a sliding pill (for 60 fps / 30 fps)
+final class MiniSegment: NSView {
+    var selectedIndex: Int { didSet { if oldValue != selectedIndex { update(animated: true) } } }
+    var onSelect: ((Int) -> Void)?
+    private let options: [String]
+    private var labels: [NSTextField] = []
+    private let pill = CALayer()
+
+    init(options: [String], selected: Int) {
+        self.options = options
+        self.selectedIndex = selected
+        super.init(frame: NSRect(x: 0, y: 0, width: 112, height: 24))
+        wantsLayer = true
+        layer?.cornerRadius = 7
+        layer?.cornerCurve = .continuous
+        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor
+        pill.cornerRadius = 5.5
+        pill.cornerCurve = .continuous
+        pill.backgroundColor = NSColor.labelColor.withAlphaComponent(0.18).cgColor
+        layer?.addSublayer(pill)
+        let itemWidth = (bounds.width - 4) / CGFloat(max(1, options.count))
+        for (index, title) in options.enumerated() {
+            let field = NSTextField(labelWithString: title)
+            field.font = .systemFont(ofSize: 11.5, weight: .semibold)
+            field.alignment = .center
+            field.frame = NSRect(x: 2 + CGFloat(index) * itemWidth, y: 4, width: itemWidth, height: 16)
+            addSubview(field)
+            labels.append(field)
+        }
+        update(animated: false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseUp(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(pt), !options.isEmpty else { return }
+        let idx = min(options.count - 1, max(0, Int((pt.x - 2) / ((bounds.width - 4) / CGFloat(options.count)))))
+        if idx != selectedIndex {
+            selectedIndex = idx
+            onSelect?(idx)
+        }
+    }
+
+    func setSelected(_ index: Int, animated: Bool = false) {
+        guard index != selectedIndex else { return }
+        selectedIndex = index
+        if !animated { update(animated: false) }
+    }
+
+    private func update(animated: Bool) {
+        let itemWidth = (bounds.width - 4) / CGFloat(max(1, options.count))
+        let target = CGRect(x: 2 + CGFloat(selectedIndex) * itemWidth, y: 2, width: itemWidth, height: bounds.height - 4)
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        CATransaction.setAnimationDuration(0.2)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.2, 1))
+        pill.frame = target
+        CATransaction.commit()
+        for (i, field) in labels.enumerated() {
+            field.textColor = i == selectedIndex ? .labelColor : .secondaryLabelColor
+        }
     }
 }
 
