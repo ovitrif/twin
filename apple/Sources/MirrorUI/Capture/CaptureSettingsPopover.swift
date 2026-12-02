@@ -14,15 +14,15 @@ final class CaptureSettingsPopover {
     private let touchesToggle: ToggleSwitch
     private let framedToggle: ToggleSwitch
     private let fpsSegment: MiniSegment
-    private let folderButton: PopoverLinkButton
-    private let changeButton: PopoverLinkButton
+    private let folderButton: FolderPathButton
+    private let changeButton: SettingsPillButton
     private var localMonitor: Any?
     private var globalMonitor: Any?
     private weak var anchor: NSView?
     private weak var parentWindow: NSWindow?
 
     private static let width: CGFloat = 296
-    private static let height: CGFloat = 200
+    private static let height: CGFloat = 228
 
     init() {
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: Self.height),
@@ -49,8 +49,8 @@ final class CaptureSettingsPopover {
         touchesToggle = ToggleSwitch(isOn: true, label: "Show touches in recordings")
         framedToggle = ToggleSwitch(isOn: false, label: "Record window frame and shadow")
         fpsSegment = MiniSegment(options: ["60 fps", "30 fps"], selected: 0)
-        folderButton = PopoverLinkButton(title: "~/Downloads/qa", monospaced: true)
-        changeButton = PopoverLinkButton(title: "Change…", monospaced: false)
+        folderButton = FolderPathButton()
+        changeButton = SettingsPillButton(title: "Change…")
 
         build()
     }
@@ -115,12 +115,12 @@ final class CaptureSettingsPopover {
 
         addSep(at: 158)
 
-        // Row 4: Save to
-        addLabel("Save to", y: 171)
-        changeButton.frame = NSRect(x: Self.width - pad - 60, y: 168, width: 60, height: 22)
+        // Row 4: Save to (header + Change… pill on top, full-width folder path below)
+        addLabel("Save to", y: 170)
+        changeButton.frame.origin = NSPoint(x: Self.width - pad - changeButton.frame.width, y: 167)
         content.addSubview(changeButton)
 
-        folderButton.frame = NSRect(x: pad + 56, y: 168, width: Self.width - pad * 2 - 56 - 64, height: 22)
+        folderButton.frame = NSRect(x: pad - 6, y: 194, width: innerW + 12, height: 24)
         content.addSubview(folderButton)
     }
 
@@ -128,7 +128,7 @@ final class CaptureSettingsPopover {
         touchesToggle.setOn(settings.showTouches, animated: false)
         framedToggle.setOn(settings.framed, animated: false)
         fpsSegment.setSelected(settings.fps == 30 ? 1 : 0, animated: false)
-        folderButton.setTitle(CaptureNames.short(settings.dayFolder()))
+        folderButton.setPath(CaptureNames.short(settings.dayFolder()))
 
         touchesToggle.onToggle = { [weak self] on in
             update { $0.showTouches = on }
@@ -235,20 +235,25 @@ final class CaptureSettingsPopover {
     }
 }
 
-private final class PopoverLinkButton: NSView {
+private final class SettingsPillButton: NSView {
     var onClick: (() -> Void)?
     private let label = NSTextField(labelWithString: "")
     private var hovered = false
+    private var pressed = false
 
-    init(title: String, monospaced: Bool) {
+    init(title: String) {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 6
+        layer?.cornerRadius = 6.5
+        layer?.cornerCurve = .continuous
         label.stringValue = title
-        label.font = monospaced ? .monospacedSystemFont(ofSize: 11, weight: .medium) : .systemFont(ofSize: 11.5, weight: .semibold)
-        label.textColor = monospaced ? .secondaryLabelColor : .labelColor
-        label.lineBreakMode = .byTruncatingMiddle
-        label.alignment = .right
+        label.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        label.textColor = .labelColor
+        label.sizeToFit()
+        let w = ceil(label.frame.width) + 18
+        let h: CGFloat = 24
+        setFrameSize(NSSize(width: w, height: h))
+        label.frame = NSRect(x: 9, y: (h - label.frame.height) / 2, width: ceil(label.frame.width), height: label.frame.height)
         addSubview(label)
     }
 
@@ -256,15 +261,63 @@ private final class PopoverLinkButton: NSView {
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    func setTitle(_ title: String) {
-        label.stringValue = title
-        toolTip = title
+    override func updateTrackingAreas() {
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
+    override func mouseDown(with event: NSEvent) { pressed = true; needsDisplay = true }
+    override func mouseUp(with event: NSEvent) {
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        pressed = false
+        needsDisplay = true
+        if inside { onClick?() }
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        let alpha: CGFloat = pressed ? 0.24 : hovered ? 0.17 : 0.10
+        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(alpha).cgColor
+    }
+}
+
+private final class FolderPathButton: NSView {
+    var onClick: (() -> Void)?
+    private let icon = NSImageView()
+    private let label = NSTextField(labelWithString: "")
+    private var hovered = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 6.5
+        layer?.cornerCurve = .continuous
+        icon.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+        icon.symbolConfiguration = .init(pointSize: 11.5, weight: .medium)
+        icon.contentTintColor = .secondaryLabelColor
+        label.font = .monospacedSystemFont(ofSize: 11.5, weight: .medium)
+        label.textColor = .secondaryLabelColor
+        label.lineBreakMode = .byTruncatingMiddle
+        addSubview(icon)
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func setPath(_ path: String) {
+        label.stringValue = path
+        toolTip = "Open \(path) in Finder"
         needsLayout = true
     }
 
     override func layout() {
         super.layout()
-        label.frame = NSRect(x: 4, y: (bounds.height - 15) / 2, width: max(0, bounds.width - 8), height: 15)
+        icon.frame = NSRect(x: 6, y: (bounds.height - 14) / 2, width: 15, height: 14)
+        label.frame = NSRect(x: 26, y: (bounds.height - 15) / 2, width: max(0, bounds.width - 32), height: 15)
     }
 
     override func updateTrackingAreas() {
@@ -274,13 +327,12 @@ private final class PopoverLinkButton: NSView {
 
     override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
     override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
-
     override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
     }
 
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
-        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(hovered ? 0.12 : 0).cgColor
+        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(hovered ? 0.10 : 0).cgColor
     }
 }
