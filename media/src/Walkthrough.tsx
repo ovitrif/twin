@@ -84,7 +84,7 @@ const RAW_CHAPTERS: Chapter[] = [
         caps: [
           [0.2, 'Open the Pair tab', 'No cables or manual IP ports required to add an Android phone.', 'walk-pair-0'],
           [2.0, 'Scan from Wireless debugging', 'Twin handles mDNS discovery, adb pair, adb connect, and automatic reconnects.', 'walk-pair-1'],
-          [5.6, 'Nothing installed on the phone', 'Uses Android Wireless debugging and bundled adb straight from Twin.app.', 'walk-pair-2'],
+          [5.6, 'Scan once, stay connected', 'No cables or SDK commands — Twin reconnects automatically when Wi-Fi drops.', 'walk-pair-2'],
         ],
       },
     ],
@@ -298,12 +298,12 @@ const MirrorShotView: React.FC<{ shot: MirrorShot; dur: number; chapter: string 
           </div>
 
           <div style={{ display: 'flex', gap: 18 }}>
-            <div style={{ position: 'relative', width: 310, height: 692, borderRadius: 42, overflow: 'hidden', boxShadow: '0 32px 88px rgba(0,0,0,0.72), 0 0 0 1px rgba(255,255,255,0.14)' }}>
+            <div style={{ position: 'relative', width: 310, height: 692, borderRadius: 42, overflow: 'hidden', boxShadow: '0 0 0 1px rgba(255,255,255,0.15)' }}>
               <Img src={staticFile('assets/hero-android.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
               <TouchDot x={155} y={440} at={215} />
               <TouchDot x={190} y={510} at={275} />
             </div>
-            <div style={{ position: 'relative', width: 319, height: 692, borderRadius: 44, overflow: 'hidden', boxShadow: '0 32px 88px rgba(0,0,0,0.72), 0 0 0 1px rgba(255,255,255,0.14)' }}>
+            <div style={{ position: 'relative', width: 319, height: 692, borderRadius: 44, overflow: 'hidden', boxShadow: '0 0 0 1px rgba(255,255,255,0.15)' }}>
               <Img src={staticFile('assets/hero-iphone.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
               <TouchDot x={160} y={380} at={240} />
               <TouchDot x={150} y={495} at={305} />
@@ -320,9 +320,8 @@ const MirrorShotView: React.FC<{ shot: MirrorShot; dur: number; chapter: string 
               opacity: clipBadge,
               padding: '9px 18px',
               borderRadius: 12,
-              background: 'rgba(24, 26, 30, 0.94)',
-              border: '1px solid rgba(61,220,132,0.35)',
-              boxShadow: '0 14px 36px rgba(0,0,0,0.6)',
+              background: 'rgba(24, 26, 30, 0.96)',
+              border: '1px solid rgba(61,220,132,0.4)',
               fontFamily: sans,
               fontSize: 15,
               fontWeight: 500,
@@ -358,7 +357,7 @@ const MirrorShotView: React.FC<{ shot: MirrorShot; dur: number; chapter: string 
               height: 332,
               borderRadius: 34,
               overflow: 'hidden',
-              boxShadow: '0 34px 90px rgba(0,0,0,0.75), 0 0 0 1px rgba(255,255,255,0.15)',
+              boxShadow: '0 0 0 1px rgba(255,255,255,0.16)',
             }}
           >
             <Img src={staticFile('assets/mirror-landscape.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -393,8 +392,7 @@ const CliShotView: React.FC<{ shot: CliShot; dur: number; chapter: string }> = (
           borderRadius: 16,
           overflow: 'hidden',
           background: '#111216',
-          border: '1px solid rgba(255,255,255,0.11)',
-          boxShadow: '0 36px 96px rgba(0,0,0,0.74)',
+          border: '1px solid rgba(255,255,255,0.12)',
           opacity: Math.min(1, s * 1.4),
           transform: `translateY(${(1 - s) * 18}px)`,
         }}

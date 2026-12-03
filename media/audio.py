@@ -31,9 +31,9 @@ VOICES = CACHE / "voices-v1.0.bin"
 RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
 
 SR = 48_000
-VOICE = "af_bella"
+VOICE = "af_jessica"
 LANG = "en-us"
-SPEED = 1.06
+SPEED = 1.07
 
 # Natural spoken pronunciations for acronyms and CLI terms.
 SAY = [
@@ -46,7 +46,7 @@ SAY = [
     (r"\bQR\b", "Q R"),
     (r"\bPNG\b", "P N G"),
     (r"\bMP4\b", "M P 4"),
-    (r"\bFPS\b", "frames per second"),
+    (r"\bFPS\b", "F P S"),
     (r"\bH\.264\b", "H two sixty four"),
     (r"\bUSB\b", "U S B"),
     (r"\bJSON\b", "J son"),
@@ -115,7 +115,7 @@ def save_wav(path: Path, data: np.ndarray, sr: int = SR) -> None:
 
 
 def synth_phrase(kokoro: Kokoro, text: str) -> tuple[np.ndarray, int]:
-    """Synthesize a line with natural emphasis pauses (`||` = 420ms hero beat, `|` = 240ms breath)."""
+    """Synthesize a line with crisp emphasis pauses (`||` = 340ms hero beat, `|` = 210ms breath)."""
     tokens = re.split(r"\s*(\|\||\|)\s*", text.strip())
     chunks: list[np.ndarray] = []
     out_sr = 24_000
@@ -123,18 +123,17 @@ def synth_phrase(kokoro: Kokoro, text: str) -> tuple[np.ndarray, int]:
         if not tok:
             continue
         if tok == "||":
-            chunks.append(np.zeros(int(0.42 * out_sr), dtype=np.float32))
+            chunks.append(np.zeros(int(0.34 * out_sr), dtype=np.float32))
             continue
         if tok == "|":
-            chunks.append(np.zeros(int(0.24 * out_sr), dtype=np.float32))
+            chunks.append(np.zeros(int(0.21 * out_sr), dtype=np.float32))
             continue
         say = spoken(tok)
-        # Slightly slower, grounded cadence on short standalone brand callouts ("Meet Twin.", "Twin.")
-        part_speed = SPEED * 0.94 if len(say.split()) <= 2 else SPEED
+        part_speed = SPEED * 0.98 if len(say.split()) <= 2 else SPEED
         samples, out_sr = kokoro.create(say, voice=VOICE, speed=part_speed, lang=LANG)
         nz = np.flatnonzero(np.abs(samples) > 0.004)
         if len(nz):
-            pad = int(0.035 * out_sr)
+            pad = int(0.03 * out_sr)
             samples = samples[max(0, nz[0] - pad) : min(len(samples), nz[-1] + pad)]
         chunks.append(samples.astype(np.float32))
     joined = np.concatenate(chunks) if chunks else np.zeros(int(0.1 * out_sr), dtype=np.float32)
@@ -149,10 +148,10 @@ def build_vo() -> dict[str, dict]:
     VO_DIR.mkdir(parents=True, exist_ok=True)
     for key, text in lines.items():
         samples, sr = synth_phrase(kokoro, text)
-        # Normalize loudness gently across spoken (non-silent) samples so pauses don't push gain up
+        # Forward, present voice mastering normalized on spoken energy
         active = samples[np.abs(samples) > 0.006]
         rms = float(np.sqrt(np.mean(active**2))) if len(active) else 1.0
-        samples = np.tanh(samples * (0.145 / rms)) * 0.9
+        samples = np.tanh(samples * (0.165 / rms)) * 0.92
         out = VO_DIR / f"{key}.wav"
         save_wav(out, samples, sr)
         dur = len(samples) / sr

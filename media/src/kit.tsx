@@ -31,7 +31,7 @@ export const Logo: React.FC<{ size?: number; draw?: number; glow?: number; plate
       strokeLinecap="round"
       strokeLinejoin="round"
       style={{
-        filter: glow ? `drop-shadow(0 0 ${glow}px rgba(61,220,132,0.38))` : undefined,
+        filter: glow ? `drop-shadow(0 0 ${Math.min(glow, 12)}px rgba(61,220,132,0.28))` : undefined,
       }}
     >
       <path
@@ -63,10 +63,8 @@ export const Logo: React.FC<{ size?: number; draw?: number; glow?: number; plate
         height: size,
         borderRadius: size * 0.24,
         background: 'linear-gradient(180deg, #252730 0%, #16181e 100%)',
-        border: '1px solid rgba(255,255,255,0.12)',
-        boxShadow: glow
-          ? `0 18px 46px rgba(0,0,0,0.6), 0 0 ${glow * 1.4}px rgba(61,220,132,0.14), inset 0 1px 0 rgba(255,255,255,0.12)`
-          : '0 14px 36px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.1)',
+        border: '1px solid rgba(255,255,255,0.14)',
+        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.14)',
         display: 'grid',
         placeItems: 'center',
       }}
@@ -77,37 +75,12 @@ export const Logo: React.FC<{ size?: number; draw?: number; glow?: number; plate
 }
 
 /**
- * Clean deep studio ground with subtle normal-blend dithering noise (NOT overlay, which rounds
- * to 0 on dark pixels) so 8-bit H.264 video has zero gradient banding or macroblocks.
+ * Pure, deep studio canvas (#0a0b0e) — zero faint 10-step dark radial gradients that band in
+ * 8-bit H.264 / web video. Visual energy comes from the crisp UI, typography, and brand accents.
  */
-export const Backdrop: React.FC<{ glow?: number }> = ({ glow = 0.9 }) => {
-  const f = useCurrentFrame()
-  const shift = Math.sin(f / 110) * 3
-  return (
-    <AbsoluteFill style={{ background: '#090a0d', overflow: 'hidden' }}>
-      <div
-        style={{
-          position: 'absolute',
-          inset: 0,
-          background: `
-            radial-gradient(110% 85% at ${50 + shift}% -15%, rgba(94,200,240,${0.065 * glow}), transparent 68%),
-            radial-gradient(100% 80% at ${16 - shift}% 112%, rgba(61,220,132,${0.055 * glow}), transparent 66%)
-          `,
-        }}
-      />
-      {/* Normal-blend monochrome dithering floor (±2 RGB steps even on #090a0d) breaks 8-bit luma banding */}
-      <AbsoluteFill style={{ opacity: 0.022, pointerEvents: 'none' }}>
-        <svg width="100%" height="100%">
-          <filter id="twin-dither-grain">
-            <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch" seed={f % 17} />
-            <feColorMatrix type="saturate" values="0" />
-          </filter>
-          <rect width="100%" height="100%" filter="url(#twin-dither-grain)" />
-        </svg>
-      </AbsoluteFill>
-    </AbsoluteFill>
-  )
-}
+export const Backdrop: React.FC<{ glow?: number }> = () => (
+  <AbsoluteFill style={{ background: '#0a0b0e', overflow: 'hidden' }} />
+)
 
 /** Word-by-word editorial headline with optional per-word accent color. */
 export const Words: React.FC<{
@@ -248,9 +221,8 @@ export const MacMenuBar: React.FC<{ highlightTray?: boolean }> = ({ highlightTra
 )
 
 /**
- * Floating UI container: when `border` is true (e.g., detached macOS window), wraps with a crisp
- * hairline edge; when `border` is false (alpha silhouettes like the menu bar popover & Capture bar),
- * lets the true alpha silhouette cast its own drop-shadow with zero rectangular box.
+ * Floating UI container with crisp specular edges and tight contact separation — never huge
+ * blurry dark drop-shadows that create banded halos in 8-bit H.264 video.
  */
 export const AppWindow: React.FC<{
   width: number
@@ -267,9 +239,8 @@ export const AppWindow: React.FC<{
       overflow: border ? 'hidden' : 'visible',
       position: 'relative',
       background: 'transparent',
-      border: border ? '1px solid rgba(255,255,255,0.11)' : 'none',
-      boxShadow: border ? '0 32px 84px rgba(0,0,0,0.72), 0 10px 28px rgba(0,0,0,0.45)' : 'none',
-      filter: border ? undefined : 'drop-shadow(0 28px 56px rgba(0,0,0,0.68))',
+      border: border ? '1px solid rgba(255,255,255,0.12)' : 'none',
+      boxShadow: border ? '0 8px 20px rgba(0,0,0,0.45)' : 'none',
     }}
   >
     {children}

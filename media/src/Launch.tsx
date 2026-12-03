@@ -33,9 +33,9 @@ const HookScene: React.FC = () => {
   const { fps } = useVideoConfig()
   const phonesIn = spring({ frame: f + 6, fps, config: { damping: 22, mass: 0.9 } })
   const out = fade(f, HOOK - 14, HOOK)
-  const barVis = fade(f, 70, 86) * (1 - fade(f, 134, 148))
-  const driftX = interpolate(f, [74, 126], [0, 14], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
-  const driftY = interpolate(f, [74, 126], [0, -8], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+  const barVis = fade(f, 56, 70) * (1 - fade(f, 108, 120))
+  const driftX = interpolate(f, [60, 106], [0, 14], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+  const driftY = interpolate(f, [60, 106], [0, -8], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
 
   return (
     <AbsoluteFill
@@ -86,7 +86,7 @@ const HookScene: React.FC = () => {
             transform: `translateY(${(1 - fade(f, 16, 30)) * 10}px)`,
           }}
         >
-          Live touch, keyboard, and shared clipboard at 60+ fps. Nothing installed on either phone.
+          Live touch, typing, and shared clipboard at 60+ fps in one borderless window.
         </div>
 
         <div
@@ -132,9 +132,8 @@ const HookScene: React.FC = () => {
             gap: 14,
             padding: '7px 16px',
             borderRadius: 999,
-            background: 'rgba(28, 29, 34, 0.92)',
+            background: 'rgba(28, 29, 34, 0.94)',
             border: '1px solid rgba(255,255,255,0.14)',
-            boxShadow: '0 12px 30px rgba(0,0,0,0.55)',
             fontFamily: sans,
             fontSize: 14,
             fontWeight: 500,
@@ -159,7 +158,7 @@ const HookScene: React.FC = () => {
               height: 710,
               borderRadius: 42,
               overflow: 'hidden',
-              boxShadow: '0 34px 90px rgba(0,0,0,0.75), 0 0 0 1px rgba(255,255,255,0.14)',
+              boxShadow: '0 0 0 1px rgba(255,255,255,0.15)',
             }}
           >
             <Img src={staticFile('assets/hero-android.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -172,7 +171,7 @@ const HookScene: React.FC = () => {
               height: 710,
               borderRadius: 44,
               overflow: 'hidden',
-              boxShadow: '0 34px 90px rgba(0,0,0,0.75), 0 0 0 1px rgba(255,255,255,0.14)',
+              boxShadow: '0 0 0 1px rgba(255,255,255,0.15)',
             }}
           >
             <Img src={staticFile('assets/hero-iphone.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -240,9 +239,9 @@ const BrandScene: React.FC = () => {
         }}
       >
         {[
-          { title: 'Live touch and typing', sub: 'Click, drag, scroll, and type into either screen' },
+          { title: 'Live touch and typing', sub: 'Click, drag, scroll, and type directly into either screen' },
           { title: 'Shared clipboard', sub: 'Paste with ⌘V and copy straight back from Android' },
-          { title: 'Zero phone apps', sub: 'Uses ADB, scrcpy server, and Xcode Device Hub' },
+          { title: 'Moves as one', sub: 'Both phones resize, rotate, and stay side by side' },
         ].map((item, i) => (
           <div
             key={i}
@@ -468,7 +467,7 @@ const CaptureScene: React.FC = () => {
   const w = 668
   const h = 856
   // Highlight which beat is active as the capture video plays
-  const step = f < 95 ? 0 : f < 205 ? 1 : 2
+  const step = f < 78 ? 0 : f < 168 ? 1 : 2
 
   return (
     <AbsoluteFill style={{ opacity: 1 - out }}>
@@ -506,7 +505,7 @@ const CaptureScene: React.FC = () => {
             transform: `translateY(${(1 - fade(f, 14, 28)) * 10}px)`,
           }}
         >
-          Hover below the phones for the glass capture bar. Captures read straight from Twin&apos;s own frames at phone resolution, with no macOS screen recording permission.
+          Hover below the phones for the glass capture bar. Snap phone-resolution PNGs, record 60 fps H.264 video with touch dots, or trim right in place.
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18, marginTop: 14, opacity: fade(f, 24, 38) }}>
@@ -556,7 +555,7 @@ const CaptureScene: React.FC = () => {
         }}
       >
         <AppWindow width={w} height={h} radius={20} border={false}>
-          <Clip src="04-capture" from={0.2} rate={2.05} width={w} height={h} />
+          <Clip src="04-capture" from={0.2} rate={2.55} width={w} height={h} />
         </AppWindow>
       </div>
     </AbsoluteFill>
@@ -610,8 +609,7 @@ const CliScene: React.FC = () => {
           borderRadius: 16,
           overflow: 'hidden',
           background: '#111216',
-          border: '1px solid rgba(255,255,255,0.11)',
-          boxShadow: '0 40px 100px rgba(0,0,0,0.74), 0 12px 32px rgba(0,0,0,0.45)',
+          border: '1px solid rgba(255,255,255,0.12)',
           opacity: Math.min(1, termIn * 1.4),
           transform: `translateY(${(1 - termIn) * 24}px) scale(${0.975 + termIn * 0.025})`,
         }}
