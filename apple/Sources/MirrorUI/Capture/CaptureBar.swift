@@ -145,7 +145,6 @@ final class CaptureBar: NSObject {
             button.suppressSelectionFill = true
             button.onClick = { [weak self] in
                 self?.choose(target)
-                self?.startPicking()
             }
             targetButtons[target] = button
             track.addSubview(button)
@@ -414,12 +413,37 @@ final class CaptureBar: NSObject {
         }
         trackPill.isHidden = false
         let targetFrame = active.frame.insetBy(dx: 0, dy: 2)
+        let targetBounds = CGRect(origin: .zero, size: targetFrame.size)
+        let targetPos = CGPoint(x: targetFrame.midX, y: targetFrame.midY)
+        if !animated {
+            trackPill.removeAnimation(forKey: "pillSlide")
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            trackPill.bounds = targetBounds
+            trackPill.position = targetPos
+            CATransaction.commit()
+            return
+        }
+        let fromBounds = trackPill.presentation()?.bounds ?? trackPill.bounds
+        let fromPos = trackPill.presentation()?.position ?? trackPill.position
+        trackPill.removeAnimation(forKey: "pillSlide")
         CATransaction.begin()
-        CATransaction.setDisableActions(!animated)
-        CATransaction.setAnimationDuration(0.22)
-        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.2, 1))
-        trackPill.frame = targetFrame
+        CATransaction.setDisableActions(true)
+        trackPill.bounds = targetBounds
+        trackPill.position = targetPos
         CATransaction.commit()
+
+        let bAnim = CABasicAnimation(keyPath: "bounds")
+        bAnim.fromValue = NSValue(rect: fromBounds)
+        bAnim.toValue = NSValue(rect: targetBounds)
+        let pAnim = CABasicAnimation(keyPath: "position")
+        pAnim.fromValue = NSValue(point: fromPos)
+        pAnim.toValue = NSValue(point: targetPos)
+        let group = CAAnimationGroup()
+        group.animations = [bAnim, pAnim]
+        group.duration = 0.20
+        group.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.2, 1)
+        trackPill.add(group, forKey: "pillSlide")
     }
 
     // MARK: Showing
@@ -610,12 +634,18 @@ final class CaptureRing {
     private let hostView = NSView()
     private let ringLayer = CALayer()
     private weak var parent: NSWindow?
-    private var flashUntil = Date.distantPast
     private var recordingRects: [NSRect] = []
     /// The phones a click would pick, outlined while picking
     private var pickRects: [NSRect] = []
     private var isVisible = false
     private var closeToken = 0
+    /// Debounces rapid non-recording target switches, cancelling intermediate moves
+    private var pendingMove: DispatchWorkItem?
+    /// Cancels stale flash fade-outs whenever a newer target arrives
+    private var fadeOutWork: DispatchWorkItem?
+    private var committedRect: NSRect = .zero
+    private var committedColor: CGColor?
+    private var committedOpacity: Float = 0
 
     init() {
         panel.isOpaque = false
@@ -634,8 +664,15 @@ final class CaptureRing {
 
     func recording(rects: [NSRect], paused: Bool = false, parent: NSWindow) {
         self.parent = parent
+        guard rects != recordingRects || paused != self.paused else { return }
         recordingRects = rects
         self.paused = paused
+        pendingMove?.cancel()
+        pendingMove = nil
+        if !rects.isEmpty {
+            fadeOutWork?.cancel()
+            fadeOutWork = nil
+        }
         update()
     }
 
@@ -645,12 +682,15 @@ final class CaptureRing {
     func flash(rects: [NSRect]) {
         guard recordingRects.isEmpty, let parent = parent ?? NSApp.windows.first(where: { $0 is MirrorWindow }) else { return }
         self.parent = parent
-        flashUntil = Date().addingTimeInterval(1.2)
-        draw(rects, color: .controlAccentColor, opacity: 1)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.25) { [weak self] in
-            guard let self, Date() >= self.flashUntil else { return }
+        fadeOutWork?.cancel()
+        scheduleDraw(rects, color: .controlAccentColor, opacity: 1, debounce: isVisible)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.fadeOutWork = nil
             self.update()
         }
+        fadeOutWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.15, execute: work)
     }
 
     /// Outlines `rects` until `pick([])`; a recording's ring wins
@@ -658,17 +698,38 @@ final class CaptureRing {
         self.parent = parent
         guard rects != pickRects else { return }
         pickRects = rects
-        if !rects.isEmpty || Date() >= flashUntil { update() }
+        if !rects.isEmpty {
+            fadeOutWork?.cancel()
+            fadeOutWork = nil
+        }
+        if !rects.isEmpty || fadeOutWork == nil { update() }
     }
 
     private func update() {
         if !recordingRects.isEmpty {
             draw(recordingRects, color: .systemRed, opacity: paused ? 0.42 : 1)
         } else if !pickRects.isEmpty {
-            draw(pickRects, color: .controlAccentColor, opacity: 1)
+            scheduleDraw(pickRects, color: .controlAccentColor, opacity: 1, debounce: isVisible)
         } else {
             close()
         }
+    }
+
+    /// Coalesces rapid switches so intermediate moves that never started are dropped
+    private func scheduleDraw(_ rects: [NSRect], color: NSColor, opacity: Float, debounce: Bool) {
+        pendingMove?.cancel()
+        pendingMove = nil
+        guard debounce else {
+            draw(rects, color: color, opacity: opacity)
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingMove = nil
+            self.draw(rects, color: color, opacity: opacity)
+        }
+        pendingMove = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.055, execute: work)
     }
 
     private func draw(_ rects: [NSRect], color: NSColor, opacity: Float) {
@@ -691,6 +752,13 @@ final class CaptureRing {
         let localRect = targetUnion.offsetBy(dx: -panelFrame.minX, dy: -panelFrame.minY).insetBy(dx: -outset, dy: -outset)
         let phoneRadius = (min(first.width, first.height) * cornerRatio()).rounded()
         let ringRadius = phoneRadius + outset
+        let targetCG = color.cgColor
+
+        // Skip redundant redraws when already at the exact target state
+        if isVisible, localRect == committedRect, committedOpacity == opacity,
+           let committedColor, committedColor == targetCG {
+            return
+        }
 
         panel.level = parent.level
         if panel.parent == nil { parent.addChildWindow(panel, ordered: .above) }
@@ -698,39 +766,105 @@ final class CaptureRing {
 
         let wasVisible = isVisible
         isVisible = true
+        committedRect = localRect
+        committedColor = targetCG
+        committedOpacity = opacity
+
+        let targetBounds = CGRect(origin: .zero, size: localRect.size)
+        let targetPos = CGPoint(x: localRect.midX, y: localRect.midY)
+
         if !wasVisible {
-            // Snap initial geometry before fading in so it doesn't fly in from zero
+            // Appearing fresh: snap geometry immediately and fade in cleanly
+            ringLayer.removeAnimation(forKey: "ringMove")
+            ringLayer.removeAnimation(forKey: "ringFade")
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            ringLayer.frame = localRect
+            ringLayer.bounds = targetBounds
+            ringLayer.position = targetPos
             ringLayer.cornerRadius = ringRadius
-            ringLayer.borderColor = color.cgColor
+            ringLayer.borderColor = targetCG
+            ringLayer.opacity = opacity
             CATransaction.commit()
+
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = opacity
+            fade.duration = 0.14
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ringLayer.add(fade, forKey: "ringFade")
+            return
         }
+
+        // Retarget atomically from current on-screen presentation so bounds and position stay locked
+        let pres = ringLayer.presentation() ?? ringLayer
+        let fromBounds = pres.bounds
+        let fromPos = pres.position
+        let fromRadius = pres.cornerRadius
+        let fromColor = pres.borderColor ?? targetCG
+        let fromOpacity = pres.opacity
+
+        ringLayer.removeAnimation(forKey: "ringMove")
+        ringLayer.removeAnimation(forKey: "ringFade")
         CATransaction.begin()
-        CATransaction.setAnimationDuration(0.22)
-        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.2, 1))
-        ringLayer.frame = localRect
+        CATransaction.setDisableActions(true)
+        ringLayer.bounds = targetBounds
+        ringLayer.position = targetPos
         ringLayer.cornerRadius = ringRadius
-        ringLayer.borderColor = color.cgColor
+        ringLayer.borderColor = targetCG
         ringLayer.opacity = opacity
         CATransaction.commit()
+
+        let bAnim = CABasicAnimation(keyPath: "bounds")
+        bAnim.fromValue = NSValue(rect: fromBounds)
+        bAnim.toValue = NSValue(rect: targetBounds)
+        let pAnim = CABasicAnimation(keyPath: "position")
+        pAnim.fromValue = NSValue(point: fromPos)
+        pAnim.toValue = NSValue(point: targetPos)
+        let rAnim = CABasicAnimation(keyPath: "cornerRadius")
+        rAnim.fromValue = fromRadius
+        rAnim.toValue = ringRadius
+        let cAnim = CABasicAnimation(keyPath: "borderColor")
+        cAnim.fromValue = fromColor
+        cAnim.toValue = targetCG
+        let oAnim = CABasicAnimation(keyPath: "opacity")
+        oAnim.fromValue = fromOpacity
+        oAnim.toValue = opacity
+
+        let group = CAAnimationGroup()
+        group.animations = [bAnim, pAnim, rAnim, cAnim, oAnim]
+        group.duration = 0.20
+        group.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.2, 1)
+        ringLayer.add(group, forKey: "ringMove")
     }
 
     private func close() {
+        pendingMove?.cancel()
+        pendingMove = nil
         guard isVisible else { return }
         isVisible = false
+        committedOpacity = 0
         closeToken += 1
         let token = closeToken
+        let fromOpacity = ringLayer.presentation()?.opacity ?? ringLayer.opacity
+        ringLayer.removeAnimation(forKey: "ringMove")
+        ringLayer.removeAnimation(forKey: "ringFade")
         CATransaction.begin()
-        CATransaction.setAnimationDuration(0.18)
-        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        CATransaction.setDisableActions(true)
+        ringLayer.opacity = 0
+        CATransaction.commit()
+
+        CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
             guard let self, !self.isVisible, self.closeToken == token else { return }
             self.parent?.removeChildWindow(self.panel)
             self.panel.orderOut(nil)
         }
-        ringLayer.opacity = 0
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = fromOpacity
+        fade.toValue = 0
+        fade.duration = 0.16
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        ringLayer.add(fade, forKey: "ringFade")
         CATransaction.commit()
     }
 }
