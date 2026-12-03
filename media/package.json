@@ -5,11 +5,13 @@
   "scripts": {
     "studio": "remotion studio",
     "audio": "uv run audio.py",
-    "footage": "node capture-footage.mjs",
+    "footage": "python3 capture-drive.py && node capture-web.mjs",
+    "stills": "node capture-web.mjs --stills-only",
     "launch": "remotion render Launch out/twin-launch.mp4",
     "walkthrough": "remotion render Walkthrough out/twin-walkthrough.mp4",
     "social": "node social.mjs",
-    "all": "pnpm audio && pnpm launch && pnpm walkthrough && pnpm social"
+    "all": "pnpm audio && pnpm launch && pnpm walkthrough && pnpm social",
+    "rebuild": "pnpm footage && pnpm all"
   },
   "dependencies": {
     "@remotion/cli": "4.0.534",

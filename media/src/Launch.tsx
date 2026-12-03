@@ -31,7 +31,7 @@ export const LAUNCH_FRAMES = AT.outro + OUTRO
 const HookScene: React.FC = () => {
   const f = useCurrentFrame()
   const { fps } = useVideoConfig()
-  const phonesIn = spring({ frame: f - 6, fps, config: { damping: 22, mass: 0.9 } })
+  const phonesIn = spring({ frame: f + 6, fps, config: { damping: 22, mass: 0.9 } })
   const out = fade(f, HOOK - 14, HOOK)
   const barVis = fade(f, 70, 86) * (1 - fade(f, 134, 148))
   const driftX = interpolate(f, [74, 126], [0, 14], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
@@ -57,7 +57,7 @@ const HookScene: React.FC = () => {
           gap: 28,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, opacity: fade(f, 0, 14) }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, opacity: fade(f, 0, 8, 0.7, 1) }}>
           <Logo size={42} plate />
           <span style={{ fontFamily: sans, fontSize: 22, fontWeight: 700, letterSpacing: '-0.02em', color: c.text }}>
             Twin
@@ -68,7 +68,7 @@ const HookScene: React.FC = () => {
           text="Control your Android and iPhone side by side on your Mac."
           size={64}
           weight={800}
-          at={4}
+          at={0}
           stagger={2}
           tracking={-0.038}
           lineHeight={1.04}
@@ -556,7 +556,7 @@ const CaptureScene: React.FC = () => {
         }}
       >
         <AppWindow width={w} height={h} radius={20} border={false}>
-          <Clip src="04-capture" from={0.2} rate={2.02} width={w} height={h} />
+          <Clip src="04-capture" from={0.2} rate={2.2} width={w} height={h} />
         </AppWindow>
       </div>
     </AbsoluteFill>

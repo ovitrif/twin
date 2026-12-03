@@ -14,8 +14,9 @@ const shell = fs.existsSync(playwright)
   : undefined
 
 Config.setBrowserExecutable(process.env.REMOTION_CHROME ?? shell ?? null)
-Config.setVideoImageFormat('jpeg')
-Config.setJpegQuality(95)
+Config.setVideoImageFormat('png')
 Config.setCodec('h264')
-Config.setCrf(16)
+Config.setPixelFormat('yuv420p')
+Config.setColorSpace('bt709')
+Config.setCrf(12)
 Config.setConcurrency(8)

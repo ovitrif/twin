@@ -31,8 +31,9 @@ VOICES = CACHE / "voices-v1.0.bin"
 RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
 
 SR = 48_000
-VOICE = "af_heart"
-SPEED = 1.05
+VOICE = "bf_emma"
+LANG = "en-gb"
+SPEED = 1.04
 
 # Natural spoken pronunciations for acronyms and CLI terms.
 SAY = [
@@ -121,7 +122,7 @@ def build_vo() -> dict[str, dict]:
     VO_DIR.mkdir(parents=True, exist_ok=True)
     for key, text in lines.items():
         say = spoken(text)
-        samples, sr = kokoro.create(say, voice=VOICE, speed=SPEED, lang="en-us")
+        samples, sr = kokoro.create(say, voice=VOICE, speed=SPEED, lang=LANG)
         nz = np.flatnonzero(np.abs(samples) > 0.004)
         if len(nz):
             pad = int(0.05 * sr)

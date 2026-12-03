@@ -76,22 +76,37 @@ export const Logo: React.FC<{ size?: number; draw?: number; glow?: number; plate
   )
 }
 
-/** Dark charcoal canvas with Twin's subtle radial green + cyan atmospheric wash. */
+/** Broad full-canvas studio lighting with subtle fine dithering grain so dark gradients never band. */
 export const Backdrop: React.FC<{ glow?: number }> = ({ glow = 0.9 }) => {
   const f = useCurrentFrame()
-  const drift = Math.sin(f / 70) * 32
+  const shift = Math.sin(f / 95) * 4
   return (
-    <AbsoluteFill style={{ background: c.bg, overflow: 'hidden' }}>
+    <AbsoluteFill
+      style={{
+        background: 'linear-gradient(155deg, #0d1014 0%, #090b0d 54%, #0b0e13 100%)',
+        overflow: 'hidden',
+      }}
+    >
       <div
         style={{
           position: 'absolute',
-          inset: -120,
+          inset: 0,
           background: `
-            radial-gradient(640px 480px at ${24 + drift * 0.08}% ${22 - drift * 0.05}%, rgba(61,220,132,${0.095 * glow}), transparent 68%),
-            radial-gradient(720px 520px at ${78 - drift * 0.07}% ${74 + drift * 0.05}%, rgba(94,200,240,${0.085 * glow}), transparent 70%)
+            radial-gradient(130% 95% at ${52 + shift}% -12%, rgba(94,200,240,${0.09 * glow}), transparent 72%),
+            radial-gradient(120% 95% at ${14 - shift}% 110%, rgba(61,220,132,${0.08 * glow}), transparent 70%),
+            radial-gradient(95% 85% at 50% 46%, rgba(255,255,255,${0.025 * glow}), transparent 74%)
           `,
         }}
       />
+      <AbsoluteFill style={{ opacity: 0.048, mixBlendMode: 'overlay', pointerEvents: 'none' }}>
+        <svg width="100%" height="100%">
+          <filter id="twin-dither-grain">
+            <feTurbulence type="fractalNoise" baseFrequency="1.35" numOctaves="3" stitchTiles="stitch" seed={f % 11} />
+            <feColorMatrix type="saturate" values="0" />
+          </filter>
+          <rect width="100%" height="100%" filter="url(#twin-dither-grain)" />
+        </svg>
+      </AbsoluteFill>
     </AbsoluteFill>
   )
 }
@@ -249,9 +264,9 @@ export const AppWindow: React.FC<{
       borderRadius: radius,
       overflow: 'hidden',
       position: 'relative',
-      background: c.bg,
+      background: border ? c.bg : 'transparent',
       border: border ? '1px solid rgba(255,255,255,0.11)' : 'none',
-      boxShadow: '0 36px 96px rgba(0,0,0,0.74), 0 12px 32px rgba(0,0,0,0.48)',
+      boxShadow: border ? '0 36px 96px rgba(0,0,0,0.74), 0 12px 32px rgba(0,0,0,0.48)' : 'none',
     }}
   >
     {children}

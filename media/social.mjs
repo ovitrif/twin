@@ -61,9 +61,9 @@ html, body {
   height: 760px;
   overflow: hidden;
   background:
-    radial-gradient(560px 420px at 22% 20%, rgba(61, 220, 132, 0.10), transparent 70%),
-    radial-gradient(620px 460px at 80% 78%, rgba(94, 200, 240, 0.09), transparent 72%),
-    #0b0c0e;
+    radial-gradient(125% 95% at 52% -12%, rgba(94, 200, 240, 0.09), transparent 72%),
+    radial-gradient(120% 95% at 14% 110%, rgba(61, 220, 132, 0.08), transparent 70%),
+    linear-gradient(155deg, #0d1014 0%, #090b0d 54%, #0b0e13 100%);
 }
 .brand-row {
   display: flex;
