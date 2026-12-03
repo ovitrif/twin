@@ -3,4 +3,8 @@
 /apple/.build/
 /apple/build/
 /apple/hid/target/
+/media/node_modules
+/media/.frames
+/media/out
+/media/public/audio
 .DS_Store

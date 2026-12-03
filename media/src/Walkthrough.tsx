@@ -1,0 +1,823 @@
+import React from 'react'
+import { AbsoluteFill, Img, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion'
+import { AppWindow, Backdrop, Clip, Glint, Lights, Logo, MacMenuBar, TouchDot, Typed, Words, ease, fade } from './kit'
+import { type Cue, type Hit, Music, Sfx, Voice, checkCues, voFrames } from './sound'
+import { FPS, c, mono, sans } from './theme'
+
+type Cap = [number, string, string | undefined, keyof typeof import('./vo.json')]
+
+type VideoShot = {
+  kind: 'video'
+  src: string
+  from: number
+  to: number
+  rate: number
+  size: [number, number]
+  scale?: number
+  border?: boolean
+  menuBar?: boolean
+  caps: Cap[]
+}
+
+type MirrorShot = {
+  kind: 'mirror'
+  duration: number
+  caps: Cap[]
+}
+
+type CliShot = {
+  kind: 'cli'
+  duration: number
+  caps: Cap[]
+}
+
+type Shot = VideoShot | MirrorShot | CliShot
+type Chapter = { title: string; shots: Shot[] }
+
+const RAW_CHAPTERS: Chapter[] = [
+  {
+    title: 'Menu bar',
+    shots: [
+      {
+        kind: 'video',
+        src: '01-popover',
+        from: 0.1,
+        to: 15.2,
+        rate: 1.0,
+        size: [420, 612],
+        scale: 1.05,
+        border: false,
+        menuBar: true,
+        caps: [
+          [0.2, 'Physical and virtual devices', 'See Wi-Fi Android phones, USB iPhones, Android AVDs, and running iOS simulators in one popover.', 'walk-pop-0'],
+          [5.4, 'Launch side by side in one click', 'With both connected, one play button opens Android and iPhone together in a single window.', 'walk-pop-1'],
+          [10.2, 'Keyboard-ready tabs', 'Move across Devices, Pair, Logs, and Settings with arrows or click the segmented bar.', 'walk-pop-2'],
+        ],
+      },
+      {
+        kind: 'video',
+        src: '03-window',
+        from: 0.2,
+        to: 11.2,
+        rate: 1.25,
+        size: [860, 600],
+        scale: 1.0,
+        border: true,
+        caps: [
+          [0.3, 'Detach as a macOS window', 'Click Open as window for a full sidebar window in the Dock and app switcher.', 'walk-win-0'],
+        ],
+      },
+    ],
+  },
+  {
+    title: 'Wi-Fi pair',
+    shots: [
+      {
+        kind: 'video',
+        src: '02-pair',
+        from: 0.1,
+        to: 7.8,
+        rate: 0.72,
+        size: [420, 612],
+        scale: 1.08,
+        border: false,
+        caps: [
+          [0.2, 'Open the Pair tab', 'No cables or manual IP ports required to add an Android phone.', 'walk-pair-0'],
+          [2.0, 'Scan from Wireless debugging', 'Twin handles mDNS discovery, adb pair, adb connect, and automatic reconnects.', 'walk-pair-1'],
+          [5.6, 'Nothing installed on the phone', 'Uses Android Wireless debugging and bundled adb straight from Twin.app.', 'walk-pair-2'],
+        ],
+      },
+    ],
+  },
+  {
+    title: 'Side by side',
+    shots: [
+      {
+        kind: 'mirror',
+        duration: 19.5,
+        caps: [
+          [0.3, 'Two phones in one borderless window', 'Move both devices together across spaces and monitors at 60+ fps.', 'walk-mirror-0'],
+          [6.5, 'Live touch, typing, and clipboard', 'Click, drag, scroll, type, and paste with ⌘V directly into either phone.', 'walk-mirror-1'],
+          [12.8, 'Floating title bar and auto-rotation', 'Hold ⌘ for the title bar, drag any edge to resize, and rotate with the screen.', 'walk-mirror-2'],
+        ],
+      },
+    ],
+  },
+  {
+    title: 'Capture',
+    shots: [
+      {
+        kind: 'video',
+        src: '04-capture',
+        from: 0.2,
+        to: 23.6,
+        rate: 0.9,
+        size: [720, 880],
+        scale: 0.88,
+        border: false,
+        caps: [
+          [0.3, 'Hover for the glass capture bar', 'Switch smoothly between Both, Android, and iPhone with the concentric blue ring.', 'walk-cap-0'],
+          [4.2, 'Phone-resolution screenshots (⌘S)', 'Captures come straight from Twin frames with no macOS screen recording permission.', 'walk-cap-1'],
+          [7.4, '60 fps H.264 recordings (⌘R)', 'Red outer ring shows what records without entering the video; live touch dots show every tap.', 'walk-cap-2'],
+          [12.4, 'Act from the saved thumbnail toast', 'Drag straight into PRs or Slack, Show in Finder, Copy, or Trim in place.', 'walk-cap-3'],
+          [17.6, 'Recent captures and settings popovers', 'Browse recent files, toggle touches or window frame, switch 60/30 fps, and pick your save folder.', 'walk-cap-4'],
+        ],
+      },
+    ],
+  },
+  {
+    title: 'CLI & agents',
+    shots: [
+      {
+        kind: 'cli',
+        duration: 17.5,
+        caps: [
+          [0.3, 'Script captures with twin shot and twin record', 'Drive screenshots and MP4 recordings from any terminal or coding agent over the local socket.', 'walk-cli-0'],
+          [7.8, 'Inspect iPhone screens with twin iphone ui', 'Reads the VoiceOver accessibility tree over USB as JSON with nothing installed on the phone.', 'walk-cli-1'],
+        ],
+      },
+    ],
+  },
+]
+
+const CARD = 40
+const INTRO = 86
+const OUTRO = 152
+const LEAD = 0.55
+
+function paceShot(s: Shot): Shot {
+  if (s.kind === 'video') {
+    const fits = s.caps.map((cap, i) => ((s.caps[i + 1]?.[0] ?? s.to) - cap[0]) / (voFrames(cap[3]) / FPS + LEAD))
+    return { ...s, rate: Math.max(0.26, Math.min(s.rate, ...fits)) }
+  }
+  // Ensure synthetic mirror/cli shots have enough duration for every caption + breathing room
+  const last = s.caps.at(-1)!
+  const minDur = last[0] + voFrames(last[3]) / FPS + 1.1
+  return { ...s, duration: Math.max(s.duration, minDur) }
+}
+
+const CHAPTERS: Chapter[] = RAW_CHAPTERS.map((ch) => ({ ...ch, shots: ch.shots.map(paceShot) }))
+
+const shotFrames = (s: Shot) =>
+  s.kind === 'video' ? Math.round(((s.to - s.from) / s.rate) * FPS) : Math.round(s.duration * FPS)
+
+const capFrame = (s: Shot, sec: number) =>
+  s.kind === 'video' ? Math.round(((sec - s.from) / s.rate) * FPS) : Math.round(sec * FPS)
+
+const timeline = (() => {
+  let at = INTRO
+  return CHAPTERS.map((ch, i) => {
+    const start = at
+    at += CARD
+    const shots = ch.shots.map((s) => {
+      const r = { shot: s, at, dur: shotFrames(s) }
+      at += r.dur
+      return r
+    })
+    return { ch, i, start, end: at, shots }
+  })
+})()
+
+export const WALK_FRAMES = timeline.at(-1)!.end + OUTRO
+
+const CUES: Cue[] = checkCues(
+  [
+    { id: 'walk-intro', at: 16 },
+    ...timeline.flatMap((t) =>
+      t.shots.flatMap(({ shot, at }) => shot.caps.map((cap) => ({ id: cap[3], at: at + capFrame(shot, cap[0]) + 4 }))),
+    ),
+    { id: 'walk-end', at: WALK_FRAMES - OUTRO + 14 },
+  ],
+  WALK_FRAMES,
+)
+
+const HITS: Hit[] = [
+  { name: 'shimmer', at: 12, volume: 0.3 },
+  ...timeline.map((t) => ({ name: 'whoosh' as const, at: t.start - 4, volume: 0.26 })),
+  ...timeline.flatMap((t) =>
+    t.shots.flatMap(({ shot, at }) => shot.caps.map((cap) => ({ name: 'tick' as const, at: at + capFrame(shot, cap[0]), volume: 0.12 }))),
+  ),
+  { name: 'shimmer', at: WALK_FRAMES - OUTRO + 10, volume: 0.3 },
+]
+
+function activeCaption(shot: Shot, f: number) {
+  const t = shot.kind === 'video' ? shot.from + (f / FPS) * shot.rate : f / FPS
+  let i = -1
+  shot.caps.forEach((cap, k) => {
+    if (t >= cap[0]) i = k
+  })
+  if (i < 0) return null
+  const [at, title, sub] = shot.caps[i]
+  const local = capFrame(shot, at)
+  const nextAt = shot.caps[i + 1]?.[0]
+  const end = nextAt === undefined ? shotFrames(shot) : capFrame(shot, nextAt)
+  const o = fade(f, local, local + 10) * (1 - fade(f, end - 6, end))
+  return { title, sub, o, idx: i }
+}
+
+/** Interactive side-by-side live mirror showcase for Chapter 3. */
+const MirrorShotView: React.FC<{ shot: MirrorShot; dur: number; chapter: string }> = ({ shot, dur, chapter }) => {
+  const f = useCurrentFrame()
+  const { fps } = useVideoConfig()
+  const s = spring({ frame: f, fps, config: { damping: 24, mass: 0.9 } })
+  const out = fade(f, dur - 10, dur)
+  const cap = activeCaption(shot, f)
+
+  const rotateT = fade(f, Math.round(13.2 * FPS), Math.round(14.5 * FPS))
+  const barVis = fade(f, Math.round(12.8 * FPS), Math.round(13.5 * FPS)) * (1 - fade(f, dur - 24, dur - 10))
+  const clipBadge = fade(f, Math.round(8.2 * FPS), Math.round(8.9 * FPS)) * (1 - fade(f, Math.round(11.6 * FPS), Math.round(12.2 * FPS)))
+
+  return (
+    <AbsoluteFill style={{ opacity: 1 - out }}>
+      <div
+        style={{
+          position: 'absolute',
+          left: 130,
+          top: 0,
+          bottom: 84,
+          width: 660,
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'center',
+          gap: 20,
+        }}
+      >
+        <div style={{ fontFamily: sans, fontSize: 18, fontWeight: 600, color: c.green }}>{chapter}</div>
+        {cap && (
+          <div style={{ opacity: cap.o, transform: `translateY(${(1 - cap.o) * 10}px)`, display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div style={{ fontFamily: sans, fontSize: 48, fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1.08, color: c.text }}>
+              {cap.title}
+            </div>
+            {cap.sub && <div style={{ fontFamily: sans, fontSize: 25, lineHeight: 1.48, color: c.muted }}>{cap.sub}</div>}
+          </div>
+        )}
+      </div>
+
+      <div
+        style={{
+          position: 'absolute',
+          right: 140,
+          top: 146,
+          width: 780,
+          height: 740,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          opacity: Math.min(1, s * 1.4),
+          transform: `translateY(${(1 - s) * 18}px)`,
+        }}
+      >
+        {/* Portrait dual-phone stage */}
+        <div style={{ position: 'relative', opacity: 1 - rotateT, transform: `scale(${1 - rotateT * 0.05})` }}>
+          <div
+            style={{
+              position: 'absolute',
+              top: -46,
+              left: '50%',
+              transform: `translateX(-50%) translateY(${(1 - barVis) * 8}px)`,
+              opacity: barVis,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12,
+              padding: '7px 16px',
+              borderRadius: 999,
+              background: 'rgba(28, 29, 34, 0.94)',
+              border: '1px solid rgba(255,255,255,0.14)',
+              fontFamily: sans,
+              fontSize: 14,
+              color: c.text,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <span style={{ display: 'flex', gap: 6 }}>
+              <span style={{ width: 9, height: 9, borderRadius: 5, background: '#ff5f57' }} />
+              <span style={{ width: 9, height: 9, borderRadius: 5, background: '#febc2e' }} />
+              <span style={{ width: 9, height: 9, borderRadius: 5, background: '#28c840' }} />
+            </span>
+            <span>Pixel 10 Pro and iPhone</span>
+          </div>
+
+          <div style={{ display: 'flex', gap: 18 }}>
+            <div style={{ position: 'relative', width: 310, height: 692, borderRadius: 42, overflow: 'hidden', boxShadow: '0 32px 88px rgba(0,0,0,0.72), 0 0 0 1px rgba(255,255,255,0.14)' }}>
+              <Img src={staticFile('assets/hero-android.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              <TouchDot x={155} y={440} at={215} />
+              <TouchDot x={190} y={510} at={275} />
+            </div>
+            <div style={{ position: 'relative', width: 319, height: 692, borderRadius: 44, overflow: 'hidden', boxShadow: '0 32px 88px rgba(0,0,0,0.72), 0 0 0 1px rgba(255,255,255,0.14)' }}>
+              <Img src={staticFile('assets/hero-iphone.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              <TouchDot x={160} y={380} at={240} />
+              <TouchDot x={150} y={495} at={305} />
+            </div>
+          </div>
+
+          {/* Shared clipboard toast indicator */}
+          <div
+            style={{
+              position: 'absolute',
+              bottom: -20,
+              left: '50%',
+              transform: `translateX(-50%) translateY(${(1 - clipBadge) * 10}px)`,
+              opacity: clipBadge,
+              padding: '9px 18px',
+              borderRadius: 12,
+              background: 'rgba(24, 26, 30, 0.94)',
+              border: '1px solid rgba(61,220,132,0.35)',
+              boxShadow: '0 14px 36px rgba(0,0,0,0.6)',
+              fontFamily: sans,
+              fontSize: 15,
+              fontWeight: 500,
+              color: c.text,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <span style={{ color: c.green, fontFamily: mono, fontWeight: 600 }}>⌘V</span>
+            <span>Pasted from Mac clipboard</span>
+          </div>
+        </div>
+
+        {/* Landscape rotation crossfade */}
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 20,
+            opacity: rotateT,
+            transform: `scale(${0.94 + rotateT * 0.06})`,
+          }}
+        >
+          <div
+            style={{
+              width: 740,
+              height: 332,
+              borderRadius: 34,
+              overflow: 'hidden',
+              boxShadow: '0 34px 90px rgba(0,0,0,0.75), 0 0 0 1px rgba(255,255,255,0.15)',
+            }}
+          >
+            <Img src={staticFile('assets/mirror-landscape.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          </div>
+          <div style={{ fontFamily: sans, fontSize: 18, color: c.muted }}>
+            Turns automatically with the phone and keeps its aspect on edge resize
+          </div>
+        </div>
+      </div>
+    </AbsoluteFill>
+  )
+}
+
+/** Razor-sharp CLI terminal showcase for Chapter 5. */
+const CliShotView: React.FC<{ shot: CliShot; dur: number; chapter: string }> = ({ shot, dur, chapter }) => {
+  const f = useCurrentFrame()
+  const { fps } = useVideoConfig()
+  const s = spring({ frame: f, fps, config: { damping: 24, mass: 0.9 } })
+  const out = fade(f, dur - 10, dur)
+  const cap = activeCaption(shot, f)
+
+  const phase2 = Math.round(7.8 * FPS)
+
+  return (
+    <AbsoluteFill style={{ opacity: 1 - out }}>
+      <div
+        style={{
+          position: 'absolute',
+          left: (1920 - 1180) / 2,
+          top: 108,
+          width: 1180,
+          borderRadius: 16,
+          overflow: 'hidden',
+          background: '#111216',
+          border: '1px solid rgba(255,255,255,0.11)',
+          boxShadow: '0 36px 96px rgba(0,0,0,0.74)',
+          opacity: Math.min(1, s * 1.4),
+          transform: `translateY(${(1 - s) * 18}px)`,
+        }}
+      >
+        <div
+          style={{
+            height: 42,
+            background: 'rgba(255,255,255,0.028)',
+            borderBottom: '1px solid rgba(255,255,255,0.08)',
+            position: 'relative',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontFamily: mono,
+            fontSize: 14,
+            color: c.dim,
+          }}
+        >
+          <Lights cy={21} />
+          <span>twin cli</span>
+        </div>
+
+        <div
+          style={{
+            padding: '32px 38px 38px',
+            fontFamily: mono,
+            fontSize: 21,
+            lineHeight: 1.72,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+            minHeight: 540,
+          }}
+        >
+          <div style={{ display: 'flex', gap: 14 }}>
+            <span style={{ color: c.green }}>$</span>
+            <span style={{ color: c.text }}>
+              <Typed text="twin shot both" at={14} dur={22} color={c.green} />
+            </span>
+          </div>
+          <div style={{ paddingLeft: 26, color: c.cyan, opacity: fade(f, 40, 48) }}>
+            ~/Downloads/qa/2026-12-03/18.04.12 both.png
+          </div>
+
+          <div style={{ height: 8 }} />
+
+          <div style={{ display: 'flex', gap: 14, opacity: fade(f, 64, 72) }}>
+            <span style={{ color: c.green }}>$</span>
+            <span style={{ color: c.text }}>
+              <Typed text="twin record start both" at={70} dur={28} color={c.green} />
+            </span>
+          </div>
+          <div style={{ paddingLeft: 26, color: c.muted, opacity: fade(f, 102, 110) }}>
+            recording both phones at 60 fps
+          </div>
+
+          <div style={{ display: 'flex', gap: 14, opacity: fade(f, 130, 138) }}>
+            <span style={{ color: c.green }}>$</span>
+            <span style={{ color: c.text }}>
+              <Typed text="twin record stop" at={136} dur={22} color={c.green} />
+            </span>
+          </div>
+          <div style={{ paddingLeft: 26, color: c.cyan, opacity: fade(f, 164, 172) }}>
+            ~/Downloads/qa/2026-12-03/18.04.22 both.mp4
+          </div>
+
+          <div style={{ height: 14 }} />
+
+          <div style={{ display: 'flex', gap: 14, opacity: fade(f, phase2, phase2 + 8) }}>
+            <span style={{ color: c.cyan }}>$</span>
+            <span style={{ color: c.text }}>
+              <Typed text="twin iphone ui --json" at={phase2 + 6} dur={28} color={c.cyan} />
+            </span>
+          </div>
+          <div
+            style={{
+              paddingLeft: 26,
+              color: c.muted,
+              opacity: fade(f, phase2 + 40, phase2 + 52),
+              fontSize: 18,
+              lineHeight: 1.6,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 2,
+            }}
+          >
+            <span>{'['}</span>
+            <span style={{ paddingLeft: 20 }}>
+              {'{ '}
+              <span style={{ color: c.green }}>&quot;role&quot;</span>: <span style={{ color: c.text }}>&quot;Header&quot;</span>,{' '}
+              <span style={{ color: c.green }}>&quot;label&quot;</span>: <span style={{ color: c.text }}>&quot;Savings&quot;</span>
+              {' },'}
+            </span>
+            <span style={{ paddingLeft: 20 }}>
+              {'{ '}
+              <span style={{ color: c.green }}>&quot;role&quot;</span>: <span style={{ color: c.text }}>&quot;Button&quot;</span>,{' '}
+              <span style={{ color: c.green }}>&quot;label&quot;</span>: <span style={{ color: c.text }}>&quot;Send&quot;</span>,{' '}
+              <span style={{ color: c.green }}>&quot;id&quot;</span>: <span style={{ color: c.text }}>&quot;send_btn&quot;</span>
+              {' },'}
+            </span>
+            <span style={{ paddingLeft: 20 }}>
+              {'{ '}
+              <span style={{ color: c.green }}>&quot;role&quot;</span>: <span style={{ color: c.text }}>&quot;Button&quot;</span>,{' '}
+              <span style={{ color: c.green }}>&quot;label&quot;</span>: <span style={{ color: c.text }}>&quot;Receive&quot;</span>,{' '}
+              <span style={{ color: c.green }}>&quot;id&quot;</span>: <span style={{ color: c.text }}>&quot;recv_btn&quot;</span>
+              {' }'}
+            </span>
+            <span>{']'}</span>
+          </div>
+        </div>
+      </div>
+
+      {cap && (
+        <div
+          style={{
+            position: 'absolute',
+            left: (1920 - 1180) / 2,
+            right: (1920 - 1180) / 2,
+            top: 760,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+            opacity: cap.o,
+            transform: `translateY(${(1 - cap.o) * 8}px)`,
+          }}
+        >
+          <div style={{ fontFamily: sans, fontSize: 32, fontWeight: 700, letterSpacing: '-0.025em', color: c.text }}>
+            {cap.title}
+          </div>
+          {cap.sub && <div style={{ fontFamily: sans, fontSize: 22, color: c.muted }}>{cap.sub}</div>}
+        </div>
+      )}
+    </AbsoluteFill>
+  )
+}
+
+const VideoShotView: React.FC<{ shot: VideoShot; dur: number; chapter: string }> = ({ shot, dur, chapter }) => {
+  const f = useCurrentFrame()
+  const { fps } = useVideoConfig()
+  const s = spring({ frame: f, fps, config: { damping: 24, mass: 0.9 } })
+  const out = fade(f, dur - 10, dur)
+  const cap = activeCaption(shot, f)
+
+  const [sw, sh] = shot.size
+  const k = shot.scale ?? 1.0
+  const w = Math.round(sw * k)
+  const h = Math.round(sh * k)
+
+  // Two-column layout for portrait/tall UI (popover, pair, capture); centered top layout for wide window
+  const isWide = sw >= 800
+  if (!isWide) {
+    const rightMargin = sw < 500 ? 220 : 120
+    return (
+      <AbsoluteFill style={{ opacity: 1 - out }}>
+        {shot.menuBar && <MacMenuBar />}
+
+        <div
+          style={{
+            position: 'absolute',
+            left: 140,
+            top: shot.menuBar ? 36 : 0,
+            bottom: 84,
+            width: sw < 500 ? 740 : 680,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'center',
+            gap: 20,
+          }}
+        >
+          <div style={{ fontFamily: sans, fontSize: 18, fontWeight: 600, color: c.green }}>{chapter}</div>
+          {cap && (
+            <div style={{ opacity: cap.o, transform: `translateY(${(1 - cap.o) * 10}px)`, display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div style={{ fontFamily: sans, fontSize: 48, fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1.08, color: c.text }}>
+                {cap.title}
+              </div>
+              {cap.sub && <div style={{ fontFamily: sans, fontSize: 25, lineHeight: 1.48, color: c.muted }}>{cap.sub}</div>}
+            </div>
+          )}
+        </div>
+
+        <div
+          style={{
+            position: 'absolute',
+            right: rightMargin,
+            top: Math.round((1080 - 76 - h) / 2 + (shot.menuBar ? 20 : 0)),
+            opacity: Math.min(1, s * 1.4),
+            transform: `translateY(${(1 - s) * 18}px)`,
+          }}
+        >
+          <AppWindow width={w} height={h} radius={18} border={shot.border ?? true}>
+            <Clip src={shot.src} from={shot.from} rate={shot.rate} width={w} height={h} />
+          </AppWindow>
+        </div>
+      </AbsoluteFill>
+    )
+  }
+
+  // Wide detached macOS window (860x600 -> 960x670 centered cleanly above caption)
+  const ww = 960
+  const wh = 670
+  const left = (1920 - ww) / 2
+  const top = 92
+  return (
+    <AbsoluteFill style={{ opacity: 1 - out }}>
+      <div
+        style={{
+          position: 'absolute',
+          left,
+          top,
+          opacity: Math.min(1, s * 1.4),
+          transform: `translateY(${(1 - s) * 16}px) scale(${0.985 + s * 0.015})`,
+        }}
+      >
+        <AppWindow width={ww} height={wh} radius={15} border={shot.border ?? true}>
+          <Clip src={shot.src} from={shot.from} rate={shot.rate} width={ww} height={wh} />
+        </AppWindow>
+      </div>
+
+      {cap && (
+        <div
+          style={{
+            position: 'absolute',
+            left,
+            right: left,
+            top: top + wh + 32,
+            display: 'flex',
+            alignItems: 'baseline',
+            justifyContent: 'space-between',
+            gap: 32,
+            opacity: cap.o,
+            transform: `translateY(${(1 - cap.o) * 8}px)`,
+          }}
+        >
+          <div style={{ fontFamily: sans, fontSize: 32, fontWeight: 700, letterSpacing: '-0.025em', color: c.text, whiteSpace: 'nowrap' }}>
+            {cap.title}
+          </div>
+          {cap.sub && <div style={{ fontFamily: sans, fontSize: 21, color: c.muted, textAlign: 'right' }}>{cap.sub}</div>}
+        </div>
+      )}
+    </AbsoluteFill>
+  )
+}
+
+const ChapterCard: React.FC<{ n: number; total: number; title: string }> = ({ n, total, title }) => {
+  const f = useCurrentFrame()
+  const out = fade(f, CARD - 10, CARD)
+  const enter = fade(f, 0, 12)
+  const lineW = interpolate(f, [6, 22], [0, 72], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+  return (
+    <AbsoluteFill
+      style={{
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 20,
+        opacity: (1 - out) * enter,
+        transform: `translateY(${(1 - enter) * 10 - out * 8}px)`,
+        flexDirection: 'column',
+      }}
+    >
+      <div style={{ fontFamily: sans, fontSize: 22, fontWeight: 500, color: c.muted }}>
+        Part {n + 1} of {total}
+      </div>
+      <Words text={title} size={86} weight={700} align="center" at={3} stagger={3} tracking={-0.035} />
+      <div
+        style={{
+          width: lineW,
+          height: 3,
+          borderRadius: 2,
+          background: `linear-gradient(90deg, ${c.green}, ${c.cyan})`,
+          marginTop: 6,
+        }}
+      />
+    </AbsoluteFill>
+  )
+}
+
+const Chrome: React.FC = () => {
+  const f = useCurrentFrame()
+  const cur = timeline.findLast((t) => f >= t.start)
+  const activeShot = cur?.shots.find((s) => f >= s.at && f < s.at + s.dur)
+  const hideTop = activeShot?.shot.kind === 'video' && !!activeShot.shot.menuBar
+  const vis = fade(f, INTRO - 10, INTRO) * (1 - fade(f, WALK_FRAMES - OUTRO, WALK_FRAMES - OUTRO + 12))
+  return (
+    <AbsoluteFill style={{ opacity: vis, pointerEvents: 'none' }}>
+      {!hideTop && (
+        <div
+          style={{
+            position: 'absolute',
+            left: 56,
+            top: 24,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            fontFamily: sans,
+            fontSize: 20,
+            fontWeight: 600,
+            color: c.text,
+          }}
+        >
+          <Logo size={24} plate={false} />
+          <span>Twin</span>
+          <span style={{ color: c.dim, fontWeight: 400 }}>/</span>
+          <span style={{ color: c.muted, fontWeight: 500 }}>{cur?.ch.title}</span>
+        </div>
+      )}
+      <div style={{ position: 'absolute', left: 56, right: 56, bottom: 24, display: 'flex', gap: 14 }}>
+        {timeline.map((t) => {
+          const p = interpolate(f, [t.start, t.end], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+          const on = f >= t.start && f < t.end
+          return (
+            <div key={t.i} style={{ flex: t.end - t.start, display: 'flex', flexDirection: 'column', gap: 7 }}>
+              <div style={{ fontFamily: sans, fontSize: 15, fontWeight: on ? 600 : 400, color: on ? c.green : c.dim }}>
+                {t.ch.title}
+              </div>
+              <div style={{ height: 3, borderRadius: 2, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
+                <div
+                  style={{
+                    width: `${p * 100}%`,
+                    height: '100%',
+                    background: `linear-gradient(90deg, ${c.green}, ${c.cyan})`,
+                  }}
+                />
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </AbsoluteFill>
+  )
+}
+
+const Intro: React.FC = () => {
+  const f = useCurrentFrame()
+  const out = fade(f, INTRO - 14, INTRO)
+  return (
+    <AbsoluteFill
+      style={{
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexDirection: 'column',
+        gap: 28,
+        opacity: 1 - out,
+        transform: `translateY(${out * -10}px)`,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 32 }}>
+        <Logo size={114} draw={interpolate(f, [0, 28], [0, 1], { extrapolateRight: 'clamp' })} glow={22} />
+        <div style={{ fontFamily: sans, fontWeight: 800, fontSize: 114, letterSpacing: '-0.045em', lineHeight: 1, opacity: fade(f, 6, 18) }}>
+          <Glint a={16} b={58}>Twin</Glint>
+        </div>
+      </div>
+      <Words text="A complete walkthrough" size={34} weight={400} color={c.muted} align="center" at={16} stagger={2} tracking={-0.015} />
+    </AbsoluteFill>
+  )
+}
+
+const End: React.FC = () => {
+  const f = useCurrentFrame()
+  const { fps } = useVideoConfig()
+  const s = spring({ frame: f, fps, config: { damping: 24, mass: 0.85 } })
+  return (
+    <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 28 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 30, opacity: s, transform: `translateY(${(1 - s) * 16}px)` }}>
+        <Logo size={110} glow={24} draw={interpolate(f, [0, 28], [0, 1], { extrapolateRight: 'clamp' })} />
+        <div style={{ fontFamily: sans, fontWeight: 800, fontSize: 112, letterSpacing: '-0.045em', lineHeight: 1 }}>
+          <Glint a={16} b={58}>Twin</Glint>
+        </div>
+      </div>
+      <Words
+        text="Android and iPhone, driven from your Mac."
+        size={38}
+        weight={500}
+        color={c.text}
+        align="center"
+        at={14}
+        stagger={2}
+        tracking={-0.018}
+        accent={{ Android: c.green, iPhone: c.cyan }}
+      />
+      <div style={{ fontFamily: mono, fontSize: 28, color: c.text, marginTop: 10, opacity: fade(f, 26, 40) }}>
+        ovitrif.com/apps/twin
+      </div>
+      <div style={{ display: 'flex', gap: 32, fontFamily: sans, fontSize: 20, color: c.dim, opacity: fade(f, 36, 50) }}>
+        <span>github.com/ovitrif/twin</span>
+        <span>Apple silicon</span>
+        <span>macOS</span>
+        <span>CLI</span>
+        <span>MIT</span>
+      </div>
+    </AbsoluteFill>
+  )
+}
+
+export const Walkthrough: React.FC = () => (
+  <AbsoluteFill style={{ background: c.bg }}>
+    <Backdrop glow={0.85} />
+    <Sequence durationInFrames={INTRO}>
+      <Intro />
+    </Sequence>
+    {timeline.map((t) => (
+      <React.Fragment key={t.i}>
+        <Sequence from={t.start} durationInFrames={CARD}>
+          <ChapterCard n={t.i} total={CHAPTERS.length} title={t.ch.title} />
+        </Sequence>
+        {t.shots.map((s) => (
+          <Sequence key={s.at} from={s.at} durationInFrames={s.dur}>
+            {s.shot.kind === 'video' ? (
+              <VideoShotView shot={s.shot} dur={s.dur} chapter={t.ch.title} />
+            ) : s.shot.kind === 'mirror' ? (
+              <MirrorShotView shot={s.shot} dur={s.dur} chapter={t.ch.title} />
+            ) : (
+              <CliShotView shot={s.shot} dur={s.dur} chapter={t.ch.title} />
+            )}
+          </Sequence>
+        ))}
+      </React.Fragment>
+    ))}
+    <Sequence from={WALK_FRAMES - OUTRO}>
+      <End />
+    </Sequence>
+    <Chrome />
+    <Music src="audio/walk-music.wav" cues={CUES} base={0.44} under={0.18} total={WALK_FRAMES} fadeOut={60} />
+    <Sfx hits={HITS} />
+    <Voice cues={CUES} />
+  </AbsoluteFill>
+)

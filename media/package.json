@@ -1,0 +1,28 @@
+{
+  "name": "twin-media",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio",
+    "audio": "uv run audio.py",
+    "footage": "node capture-footage.mjs",
+    "launch": "remotion render Launch out/twin-launch.mp4",
+    "walkthrough": "remotion render Walkthrough out/twin-walkthrough.mp4",
+    "social": "node social.mjs",
+    "all": "pnpm audio && pnpm launch && pnpm walkthrough && pnpm social"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.534",
+    "@remotion/google-fonts": "4.0.534",
+    "@remotion/media": "4.0.534",
+    "@remotion/media-utils": "4.0.534",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "remotion": "4.0.534"
+  },
+  "devDependencies": {
+    "@types/react": "19.0.0",
+    "playwright": "^1.59.1",
+    "typescript": "^5.9.3"
+  }
+}
