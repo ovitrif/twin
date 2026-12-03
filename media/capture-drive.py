@@ -110,14 +110,12 @@ def run_drive_session(
     return tmp / f"rec-{name}"
 
 
-def frames_to_mp4(rec_dir: Path, out_mp4: Path, bg_hex: str = "0b0c0e") -> None:
-    """Encode recorded 60fps PNGs (with alpha) over solid brand ground into crisp 30fps H.264 MP4."""
+def frames_to_webm(rec_dir: Path, out_webm: Path) -> None:
+    """Encode recorded 60fps RGBA PNGs into true alpha-transparent 30fps VP9 WebM (zero background slab)."""
     frames = sorted(rec_dir.glob("*.png"))
     if not frames:
         raise RuntimeError(f"No frames recorded in {rec_dir}")
 
-    # Use recorded times.txt when present for exact real-time playback speed,
-    # otherwise fall back to 60 fps sequence.
     times_file = rec_dir / "times.txt"
     concat_file = rec_dir / "frames.txt"
     if times_file.exists():
@@ -134,14 +132,7 @@ def frames_to_mp4(rec_dir: Path, out_mp4: Path, bg_hex: str = "0b0c0e") -> None:
     lines.append(f"file '{frames[n - 1]}'")
     concat_file.write_text("\n".join(lines) + "\n")
 
-    vf = (
-        f"format=rgba,"
-        f"split[fg][bgsrc];"
-        f"[bgsrc]drawbox=x=0:y=0:w=iw:h=ih:color=#{bg_hex}@1:t=fill[bg];"
-        f"[bg][fg]overlay=shortest=1:format=auto,"
-        f"scale=trunc(iw/2)*2:trunc(ih/2)*2,"
-        f"fps=30,format=yuv420p"
-    )
+    vf = "scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=30,format=yuva420p"
     cmd = [
         "ffmpeg",
         "-y",
@@ -154,16 +145,22 @@ def frames_to_mp4(rec_dir: Path, out_mp4: Path, bg_hex: str = "0b0c0e") -> None:
         "-vf",
         vf,
         "-c:v",
-        "libx264",
-        "-preset",
-        "slow",
-        "-crf",
-        "14",
+        "libvpx-vp9",
         "-pix_fmt",
-        "yuv420p",
-        "-movflags",
-        "+faststart",
-        str(out_mp4),
+        "yuva420p",
+        "-crf",
+        "8",
+        "-b:v",
+        "0",
+        "-deadline",
+        "good",
+        "-cpu-used",
+        "4",
+        "-row-mt",
+        "1",
+        "-auto-alt-ref",
+        "0",
+        str(out_webm),
     ]
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     probe = subprocess.check_output(
@@ -174,14 +171,14 @@ def frames_to_mp4(rec_dir: Path, out_mp4: Path, bg_hex: str = "0b0c0e") -> None:
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=width,height,duration",
+            "stream=width,height,pix_fmt,duration",
             "-of",
             "csv=p=0",
-            str(out_mp4),
+            str(out_webm),
         ],
         text=True,
     ).strip()
-    print(f"  encoded {out_mp4.name}: {probe} ({len(frames)} src frames)")
+    print(f"  encoded {out_webm.name}: {probe} ({len(frames)} src frames)")
 
 
 def main() -> None:
@@ -228,7 +225,7 @@ def main() -> None:
                 "stop",
             ],
         )
-        frames_to_mp4(rec1, OUT_DIR / "01-popover.mp4")
+        frames_to_webm(rec1, OUT_DIR / "01-popover.webm")
 
         # 2. Wireless QR pairing flow (QR -> simulated scan -> connecting -> paired)
         rec2 = tmp / "rec-pair"
@@ -253,7 +250,7 @@ def main() -> None:
             ],
             mock_pairing="success:2.8",
         )
-        frames_to_mp4(rec2, OUT_DIR / "02-pair.mp4")
+        frames_to_webm(rec2, OUT_DIR / "02-pair.webm")
 
         # 3. Detached window mode (860x600 @2x = 1720x1200)
         rec3 = tmp / "rec-window"
@@ -284,7 +281,7 @@ def main() -> None:
                 "stop",
             ],
         )
-        frames_to_mp4(rec3, OUT_DIR / "03-window.mp4")
+        frames_to_webm(rec3, OUT_DIR / "03-window.webm")
 
 
 if __name__ == "__main__":

@@ -465,10 +465,10 @@ const CaptureScene: React.FC = () => {
   const enter = spring({ frame: f, fps, config: { damping: 24, mass: 0.9 } })
   const out = fade(f, CAPTURE - 12, CAPTURE)
 
-  const w = 720
-  const h = 880
-  // Highlight which beat is active as the capture video plays (rate 1.75 -> ~19s covered in 11s)
-  const step = f < 105 ? 0 : f < 225 ? 1 : 2
+  const w = 668
+  const h = 856
+  // Highlight which beat is active as the capture video plays
+  const step = f < 95 ? 0 : f < 205 ? 1 : 2
 
   return (
     <AbsoluteFill style={{ opacity: 1 - out }}>
@@ -593,7 +593,7 @@ const CliScene: React.FC = () => {
     >
       <div style={{ maxWidth: 1180, textAlign: 'center' }}>
         <Words
-          text="Scriptable CLI for terminals and AI agents."
+          text="Scriptable CLI for AI agents."
           size={58}
           weight={700}
           align="center"

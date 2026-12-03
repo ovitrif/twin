@@ -18,5 +18,18 @@ Config.setVideoImageFormat('png')
 Config.setCodec('h264')
 Config.setPixelFormat('yuv420p')
 Config.setColorSpace('bt709')
-Config.setCrf(12)
+Config.setCrf(10)
+Config.setX264Preset('slow')
 Config.setConcurrency(8)
+
+// Inject x264 aq-mode=3 (dark-scene auto-variance bias) so dark backgrounds & subtle lighting never band.
+Config.overrideFfmpegCommand(({ type, args }) => {
+  if (type !== 'stitcher') return args
+  const outIdx = args.length - 1
+  return [
+    ...args.slice(0, outIdx),
+    '-x264-params',
+    'aq-mode=3:aq-strength=0.9:deblock=-1,-1:psy-rd=1.0,0.15',
+    args[outIdx],
+  ]
+})

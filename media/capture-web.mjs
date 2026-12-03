@@ -137,17 +137,19 @@ async function main() {
     })
     await sleep(300)
 
-    // Measure exact clip bounds around #capture-demo (720x880 CSS -> 1440x1760 @2x)
+    // Measure tight alpha bounds around phones + ring + bar + toast (668x856 CSS -> 1336x1712 @2x)
     const clip = await page.evaluate(() => {
-      const demo = document.querySelector('#capture-demo')
-      const r = demo.getBoundingClientRect()
-      const w = 720
-      const h = 880
-      const x = Math.round(r.left + r.width / 2 - w / 2)
-      const y = Math.round(Math.max(0, r.top - 16))
-      return { x, y, width: w, height: h, scale: 2 }
+      const stage = document.querySelector('#capture-demo .cap-stage')
+      const ring = stage.querySelector('.cap-ring').getBoundingClientRect()
+      const bar = stage.querySelector('.cap-bar').getBoundingClientRect()
+      const toast = stage.querySelector('.cap-toast').getBoundingClientRect()
+      const left = Math.floor(Math.min(ring.left, bar.left) - 10)
+      const right = Math.ceil(Math.max(ring.right, bar.right, toast.right) + 10)
+      const top = Math.floor(ring.top - 10)
+      const bottom = Math.ceil(Math.max(bar.bottom, toast.bottom) + 12)
+      return { x: left, y: top, width: right - left, height: bottom - top, scale: 2 }
     })
-    console.log('Capture clip (CSS px, 2x Retina output):', clip)
+    console.log('Capture clip (CSS px, 2x Retina alpha output):', clip)
 
     // Helper to glide the glass cursor to an element's center (or offset) and click it
     const moveCursor = async (selector, dx = 0, dy = 0, ms = 360) => {
@@ -184,8 +186,13 @@ async function main() {
       })
     }
 
-    // Start real-time CDP screenshot loop (~28-30 fps) with exact timestamps
+    // Use true alpha transparency from the start so 04-capture.webm and all stills float as clean silhouettes.
     const cdp = await context.newCDPSession(page)
+    await page.evaluate(() => {
+      document.documentElement.style.background = 'transparent'
+      document.body.style.background = 'transparent'
+    })
+    await cdp.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } })
 
     const snapStill = async (name, customClip) => {
       await hideCursor()
@@ -210,12 +217,11 @@ async function main() {
           try {
             const ts = (performance.now() - t0) / 1000
             const { data } = await cdp.send('Page.captureScreenshot', {
-              format: 'jpeg',
-              quality: 96,
+              format: 'png',
               clip,
               captureBeyondViewport: true,
             })
-            const fname = path.join(tmpDir, `${String(idx).padStart(5, '0')}.jpg`)
+            const fname = path.join(tmpDir, `${String(idx).padStart(5, '0')}.png`)
             fs.writeFileSync(fname, Buffer.from(data, 'base64'))
             frames.push({ file: fname, ts })
             idx++
@@ -271,7 +277,7 @@ async function main() {
 
       recording = false
       await captureLoop
-      console.log(`Captured ${frames.length} frames over ${frames.at(-1).ts.toFixed(2)}s`)
+      console.log(`Captured ${frames.length} RGBA PNG frames over ${frames.at(-1).ts.toFixed(2)}s`)
 
       const listPath = path.join(tmpDir, 'frames.txt')
       const lines = []
@@ -283,7 +289,7 @@ async function main() {
       lines.push(`file '${frames.at(-1).file}'`)
       fs.writeFileSync(listPath, lines.join('\n') + '\n')
 
-      const outMp4 = path.join(OUT_DIR, '04-capture.mp4')
+      const outWebm = path.join(OUT_DIR, '04-capture.webm')
       execFileSync(
         'ffmpeg',
         [
@@ -295,38 +301,36 @@ async function main() {
           '-i',
           listPath,
           '-vf',
-          'fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p',
+          'fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuva420p',
           '-c:v',
-          'libx264',
-          '-preset',
-          'slow',
-          '-crf',
-          '14',
+          'libvpx-vp9',
           '-pix_fmt',
-          'yuv420p',
-          '-movflags',
-          '+faststart',
-          outMp4,
+          'yuva420p',
+          '-crf',
+          '8',
+          '-b:v',
+          '0',
+          '-deadline',
+          'good',
+          '-cpu-used',
+          '4',
+          '-row-mt',
+          '1',
+          '-auto-alt-ref',
+          '0',
+          outWebm,
         ],
         { stdio: 'pipe' },
       )
       const probe = execFileSync(
         'ffprobe',
-        ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,duration', '-of', 'csv=p=0', outMp4],
+        ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,pix_fmt,duration', '-of', 'csv=p=0', outWebm],
         { encoding: 'utf8' },
       ).trim()
-      console.log(`  encoded 04-capture.mp4: ${probe}`)
+      console.log(`  encoded 04-capture.webm: ${probe}`)
     }
 
-    // Switch page to transparent alpha background and compute tight bounds around
-    // phones + ring + bar + toast so social slides float directly on the canvas with zero cards.
-    await page.evaluate(() => {
-      document.documentElement.style.background = 'transparent'
-      document.body.style.background = 'transparent'
-    })
-    await cdp.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } })
-
-    // Trigger recording + stop once to measure the full toast height cleanly, and seed captures
+    // Trigger recording + stop once to snap clean alpha-transparent stills for social slides
     await page.locator('#capture-demo [data-cap="shot"]').click()
     await sleep(300)
     await page.locator('#capture-demo [data-cap="rec"]').click()
@@ -335,30 +339,18 @@ async function main() {
     await page.mouse.click(ipBox.x + ipBox.width * 0.52, ipBox.y + ipBox.height * 0.48)
     await sleep(120)
 
-    const tightClip = await page.evaluate(() => {
-      const stage = document.querySelector('#capture-demo .cap-stage')
-      const ring = stage.querySelector('.cap-ring').getBoundingClientRect()
-      const bar = stage.querySelector('.cap-bar').getBoundingClientRect()
-      const toast = stage.querySelector('.cap-toast').getBoundingClientRect()
-      const left = Math.floor(Math.min(ring.left, bar.left) - 10)
-      const right = Math.ceil(Math.max(ring.right, bar.right, toast.right) + 10)
-      const top = Math.floor(ring.top - 10)
-      const bottom = Math.ceil(Math.max(bar.bottom, toast.bottom) + 12)
-      return { x: left, y: top, width: right - left, height: bottom - top, scale: 2 }
-    })
-
-    await snapStill('capture-recording.png', tightClip)
+    await snapStill('capture-recording.png', clip)
     await page.locator('#capture-demo [data-cap="stop"]').click()
     await sleep(600)
-    await snapStill('capture-toast.png', tightClip)
+    await snapStill('capture-toast.png', clip)
 
     await page.locator('#capture-demo [data-cap="captures"]').click()
     await sleep(400)
-    await snapStill('capture-recent.png', tightClip)
+    await snapStill('capture-recent.png', clip)
 
     await page.locator('#capture-demo [data-cap="settings"]').click()
     await sleep(400)
-    await snapStill('capture-settings.png', tightClip)
+    await snapStill('capture-settings.png', clip)
   } finally {
     await browser.close()
     server.close()

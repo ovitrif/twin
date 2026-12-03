@@ -112,8 +112,8 @@ const RAW_CHAPTERS: Chapter[] = [
         from: 0.2,
         to: 23.6,
         rate: 0.9,
-        size: [720, 880],
-        scale: 0.88,
+        size: [668, 856],
+        scale: 0.92,
         border: false,
         caps: [
           [0.3, 'Hover for the glass capture bar', 'Switch smoothly between Both, Android, and iPhone with the concentric blue ring.', 'walk-cap-0'],

@@ -76,32 +76,30 @@ export const Logo: React.FC<{ size?: number; draw?: number; glow?: number; plate
   )
 }
 
-/** Broad full-canvas studio lighting with subtle fine dithering grain so dark gradients never band. */
+/**
+ * Clean deep studio ground with subtle normal-blend dithering noise (NOT overlay, which rounds
+ * to 0 on dark pixels) so 8-bit H.264 video has zero gradient banding or macroblocks.
+ */
 export const Backdrop: React.FC<{ glow?: number }> = ({ glow = 0.9 }) => {
   const f = useCurrentFrame()
-  const shift = Math.sin(f / 95) * 4
+  const shift = Math.sin(f / 110) * 3
   return (
-    <AbsoluteFill
-      style={{
-        background: 'linear-gradient(155deg, #0d1014 0%, #090b0d 54%, #0b0e13 100%)',
-        overflow: 'hidden',
-      }}
-    >
+    <AbsoluteFill style={{ background: '#090a0d', overflow: 'hidden' }}>
       <div
         style={{
           position: 'absolute',
           inset: 0,
           background: `
-            radial-gradient(130% 95% at ${52 + shift}% -12%, rgba(94,200,240,${0.09 * glow}), transparent 72%),
-            radial-gradient(120% 95% at ${14 - shift}% 110%, rgba(61,220,132,${0.08 * glow}), transparent 70%),
-            radial-gradient(95% 85% at 50% 46%, rgba(255,255,255,${0.025 * glow}), transparent 74%)
+            radial-gradient(110% 85% at ${50 + shift}% -15%, rgba(94,200,240,${0.065 * glow}), transparent 68%),
+            radial-gradient(100% 80% at ${16 - shift}% 112%, rgba(61,220,132,${0.055 * glow}), transparent 66%)
           `,
         }}
       />
-      <AbsoluteFill style={{ opacity: 0.048, mixBlendMode: 'overlay', pointerEvents: 'none' }}>
+      {/* Normal-blend monochrome dithering floor (±2 RGB steps even on #090a0d) breaks 8-bit luma banding */}
+      <AbsoluteFill style={{ opacity: 0.022, pointerEvents: 'none' }}>
         <svg width="100%" height="100%">
           <filter id="twin-dither-grain">
-            <feTurbulence type="fractalNoise" baseFrequency="1.35" numOctaves="3" stitchTiles="stitch" seed={f % 11} />
+            <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch" seed={f % 17} />
             <feColorMatrix type="saturate" values="0" />
           </filter>
           <rect width="100%" height="100%" filter="url(#twin-dither-grain)" />
@@ -249,7 +247,11 @@ export const MacMenuBar: React.FC<{ highlightTray?: boolean }> = ({ highlightTra
   </div>
 )
 
-/** Crisp floating window shell with hairline border and deep elevation. */
+/**
+ * Floating UI container: when `border` is true (e.g., detached macOS window), wraps with a crisp
+ * hairline edge; when `border` is false (alpha silhouettes like the menu bar popover & Capture bar),
+ * lets the true alpha silhouette cast its own drop-shadow with zero rectangular box.
+ */
 export const AppWindow: React.FC<{
   width: number
   height: number
@@ -261,19 +263,20 @@ export const AppWindow: React.FC<{
     style={{
       width,
       height,
-      borderRadius: radius,
-      overflow: 'hidden',
+      borderRadius: border ? radius : 0,
+      overflow: border ? 'hidden' : 'visible',
       position: 'relative',
-      background: border ? c.bg : 'transparent',
+      background: 'transparent',
       border: border ? '1px solid rgba(255,255,255,0.11)' : 'none',
-      boxShadow: border ? '0 36px 96px rgba(0,0,0,0.74), 0 12px 32px rgba(0,0,0,0.48)' : 'none',
+      boxShadow: border ? '0 32px 84px rgba(0,0,0,0.72), 0 10px 28px rgba(0,0,0,0.45)' : 'none',
+      filter: border ? undefined : 'drop-shadow(0 28px 56px rgba(0,0,0,0.68))',
     }}
   >
     {children}
   </div>
 )
 
-/** Video clip player from public/footage/<src>.mp4 at crisp exact size. */
+/** True alpha-transparent VP9 WebM clip player from public/footage/<src>.webm. */
 export const Clip: React.FC<{
   src: string
   from?: number
@@ -282,7 +285,8 @@ export const Clip: React.FC<{
   height: number
 }> = ({ src, from = 0, rate = 1, width, height }) => (
   <OffthreadVideo
-    src={staticFile(`footage/${src}.mp4`)}
+    src={staticFile(`footage/${src}.webm`)}
+    transparent
     trimBefore={Math.round(from * FPS)}
     playbackRate={rate}
     muted
