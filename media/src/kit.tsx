@@ -62,9 +62,9 @@ export const Logo: React.FC<{ size?: number; draw?: number; glow?: number; plate
         width: size,
         height: size,
         borderRadius: size * 0.24,
-        background: 'linear-gradient(180deg, #252730 0%, #16181e 100%)',
-        border: '1px solid rgba(255,255,255,0.14)',
-        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.14)',
+        background: c.surface,
+        border: '1px solid rgba(255,255,255,0.09)',
+        boxShadow: 'inset 0 1px 0 rgba(225,230,245,0.22)',
         display: 'grid',
         placeItems: 'center',
       }}
@@ -75,11 +75,11 @@ export const Logo: React.FC<{ size?: number; draw?: number; glow?: number; plate
 }
 
 /**
- * Pure, deep studio canvas (#0a0b0e) — zero faint 10-step dark radial gradients that band in
- * 8-bit H.264 / web video. Visual energy comes from the crisp UI, typography, and brand accents.
+ * Pure solid Twin website canvas (#131315) — matches ovitrif.com/apps/twin/ with zero dark-gradient
+ * banding in 8-bit H.264 video. Visual energy comes from the crisp UI, typography, and green/cyan accents.
  */
 export const Backdrop: React.FC<{ glow?: number }> = () => (
-  <AbsoluteFill style={{ background: '#0a0b0e', overflow: 'hidden' }} />
+  <AbsoluteFill style={{ background: c.bg, overflow: 'hidden' }} />
 )
 
 /** Word-by-word editorial headline with optional per-word accent color. */
@@ -183,8 +183,8 @@ export const MacMenuBar: React.FC<{ highlightTray?: boolean }> = ({ highlightTra
       right: 0,
       top: 0,
       height: 36,
-      background: 'rgba(18, 19, 22, 0.88)',
-      borderBottom: '1px solid rgba(255,255,255,0.08)',
+      background: 'rgba(28, 28, 31, 0.88)',
+      borderBottom: '1px solid rgba(255,255,255,0.09)',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'space-between',

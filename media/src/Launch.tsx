@@ -132,8 +132,8 @@ const HookScene: React.FC = () => {
             gap: 14,
             padding: '7px 16px',
             borderRadius: 999,
-            background: 'rgba(28, 29, 34, 0.94)',
-            border: '1px solid rgba(255,255,255,0.14)',
+            background: c.bar,
+            border: '1px solid rgba(255,255,255,0.12)',
             fontFamily: sans,
             fontSize: 14,
             fontWeight: 500,
@@ -491,7 +491,7 @@ const CaptureScene: React.FC = () => {
           at={4}
           stagger={2}
           tracking={-0.035}
-          accent={{ record: c.red, trim: c.cyan }}
+          accent={{ record: c.green, trim: c.cyan }}
         />
 
         <div
@@ -514,19 +514,19 @@ const CaptureScene: React.FC = () => {
               title: 'Target both phones or one',
               sub: 'Concentric outer ring frames your pick and stays out of every recording.',
               active: step === 0,
-              color: c.blue,
+              color: c.cyan,
             },
             {
               title: 'Shot ⌘S and 60 fps Record ⌘R',
               sub: 'Sharp PNGs and H.264 MP4s with live touch dots and inline trim.',
               active: step === 1,
-              color: c.red,
+              color: c.green,
             },
             {
               title: 'Recent captures and settings popovers',
               sub: 'Drag thumbnails straight into PRs or Slack, Copy, Show, or Trim.',
               active: step === 2,
-              color: c.green,
+              color: c.cyan,
             },
           ].map((item, idx) => (
             <div
@@ -608,8 +608,9 @@ const CliScene: React.FC = () => {
           width: 1140,
           borderRadius: 16,
           overflow: 'hidden',
-          background: '#111216',
-          border: '1px solid rgba(255,255,255,0.12)',
+          background: c.surface,
+          border: '1px solid rgba(255,255,255,0.09)',
+          boxShadow: 'inset 0 1px 0 rgba(225,230,245,0.18)',
           opacity: Math.min(1, termIn * 1.4),
           transform: `translateY(${(1 - termIn) * 24}px) scale(${0.975 + termIn * 0.025})`,
         }}
@@ -617,7 +618,7 @@ const CliScene: React.FC = () => {
         <div
           style={{
             height: 40,
-            background: 'rgba(255,255,255,0.028)',
+            background: 'rgba(0,0,0,0.22)',
             borderBottom: '1px solid rgba(255,255,255,0.08)',
             position: 'relative',
             display: 'flex',
