@@ -260,7 +260,7 @@ function buildSlides() {
   const ph4 = wrapHtml(`
   <div class="canvas">
     <div class="header">
-      <h1>Scriptable CLI for scripts and agents.</h1>
+      <h1>Scriptable CLI for AI agents.</h1>
       <div class="hints">
         <span>Local capture socket</span>
         <span>VoiceOver UI tree</span>
