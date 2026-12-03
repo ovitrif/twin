@@ -556,7 +556,7 @@ const CaptureScene: React.FC = () => {
         }}
       >
         <AppWindow width={w} height={h} radius={20} border={false}>
-          <Clip src="04-capture" from={0.2} rate={2.2} width={w} height={h} />
+          <Clip src="04-capture" from={0.2} rate={2.05} width={w} height={h} />
         </AppWindow>
       </div>
     </AbsoluteFill>

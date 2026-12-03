@@ -31,9 +31,9 @@ VOICES = CACHE / "voices-v1.0.bin"
 RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
 
 SR = 48_000
-VOICE = "bf_emma"
-LANG = "en-gb"
-SPEED = 1.04
+VOICE = "am_puck"
+LANG = "en-us"
+SPEED = 1.08
 
 # Natural spoken pronunciations for acronyms and CLI terms.
 SAY = [
