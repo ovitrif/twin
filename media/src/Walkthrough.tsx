@@ -98,7 +98,7 @@ const RAW_CHAPTERS: Chapter[] = [
         caps: [
           [0.3, 'Two phones in one borderless window', 'Move both devices together across spaces and monitors at 60+ fps.', 'walk-mirror-0'],
           [6.5, 'Live touch, typing, and clipboard', 'Click, drag, scroll, type, and paste with ⌘V directly into either phone.', 'walk-mirror-1'],
-          [12.8, 'Floating title bar and auto-rotation', 'Hold ⌘ for the title bar, drag any edge to resize, and rotate with the screen.', 'walk-mirror-2'],
+          [13.1, 'Floating title bar and auto-rotation', 'Hold ⌘ for the title bar, drag any edge to resize, and rotate with the screen.', 'walk-mirror-2'],
         ],
       },
     ],

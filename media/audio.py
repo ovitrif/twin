@@ -31,9 +31,9 @@ VOICES = CACHE / "voices-v1.0.bin"
 RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
 
 SR = 48_000
-VOICE = "am_puck"
+VOICE = "af_bella"
 LANG = "en-us"
-SPEED = 1.08
+SPEED = 1.06
 
 # Natural spoken pronunciations for acronyms and CLI terms.
 SAY = [
@@ -114,6 +114,33 @@ def save_wav(path: Path, data: np.ndarray, sr: int = SR) -> None:
     sf.write(path, data.astype(np.float32), sr, subtype="PCM_16")
 
 
+def synth_phrase(kokoro: Kokoro, text: str) -> tuple[np.ndarray, int]:
+    """Synthesize a line with natural emphasis pauses (`||` = 420ms hero beat, `|` = 240ms breath)."""
+    tokens = re.split(r"\s*(\|\||\|)\s*", text.strip())
+    chunks: list[np.ndarray] = []
+    out_sr = 24_000
+    for tok in tokens:
+        if not tok:
+            continue
+        if tok == "||":
+            chunks.append(np.zeros(int(0.42 * out_sr), dtype=np.float32))
+            continue
+        if tok == "|":
+            chunks.append(np.zeros(int(0.24 * out_sr), dtype=np.float32))
+            continue
+        say = spoken(tok)
+        # Slightly slower, grounded cadence on short standalone brand callouts ("Meet Twin.", "Twin.")
+        part_speed = SPEED * 0.94 if len(say.split()) <= 2 else SPEED
+        samples, out_sr = kokoro.create(say, voice=VOICE, speed=part_speed, lang=LANG)
+        nz = np.flatnonzero(np.abs(samples) > 0.004)
+        if len(nz):
+            pad = int(0.035 * out_sr)
+            samples = samples[max(0, nz[0] - pad) : min(len(samples), nz[-1] + pad)]
+        chunks.append(samples.astype(np.float32))
+    joined = np.concatenate(chunks) if chunks else np.zeros(int(0.1 * out_sr), dtype=np.float32)
+    return joined, out_sr
+
+
 def build_vo() -> dict[str, dict]:
     ensure_models()
     kokoro = Kokoro(str(MODEL), str(VOICES))
@@ -121,18 +148,16 @@ def build_vo() -> dict[str, dict]:
     meta: dict[str, dict] = {}
     VO_DIR.mkdir(parents=True, exist_ok=True)
     for key, text in lines.items():
-        say = spoken(text)
-        samples, sr = kokoro.create(say, voice=VOICE, speed=SPEED, lang=LANG)
-        nz = np.flatnonzero(np.abs(samples) > 0.004)
-        if len(nz):
-            pad = int(0.05 * sr)
-            samples = samples[max(0, nz[0] - pad) : min(len(samples), nz[-1] + pad)]
-        rms = float(np.sqrt(np.mean(samples**2))) or 1.0
-        samples = np.tanh(samples * (0.14 / rms)) * 0.9
+        samples, sr = synth_phrase(kokoro, text)
+        # Normalize loudness gently across spoken (non-silent) samples so pauses don't push gain up
+        active = samples[np.abs(samples) > 0.006]
+        rms = float(np.sqrt(np.mean(active**2))) if len(active) else 1.0
+        samples = np.tanh(samples * (0.145 / rms)) * 0.9
         out = VO_DIR / f"{key}.wav"
         save_wav(out, samples, sr)
         dur = len(samples) / sr
-        meta[key] = {"duration": round(dur, 3), "text": text}
+        clean_text = re.sub(r"\s*\|\|?\s*", " ", text).strip()
+        meta[key] = {"duration": round(dur, 3), "text": clean_text}
         print(f"  vo  {key:18s}  {dur:5.2f}s")
     (ROOT / "src" / "vo.json").write_text(json.dumps(meta, indent=2) + "\n")
     return meta
