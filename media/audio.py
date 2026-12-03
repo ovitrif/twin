@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 from kokoro_onnx import Kokoro
-from scipy.signal import butter, sosfilt
+from scipy.signal import butter, resample_poly, sosfilt
 
 ROOT = Path(__file__).resolve().parent
 AUDIO = ROOT / "public" / "audio"
@@ -31,9 +31,9 @@ VOICES = CACHE / "voices-v1.0.bin"
 RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
 
 SR = 48_000
-VOICE = "af_jessica"
+VOICE_BLEND = (("af_heart", 0.55), ("af_sarah", 0.45))
 LANG = "en-us"
-SPEED = 1.07
+SPEED = 1.05
 
 # Natural spoken pronunciations for acronyms and CLI terms.
 SAY = [
@@ -42,17 +42,16 @@ SAY = [
     (r"\bmDNS\b", "M D N S"),
     (r"\bADB\b", "A D B"),
     (r"\bSDK\b", "S D K"),
-    (r"\bCLI\b", "C L I"),
+    (r"\bCLI\b", "C L eye"),
     (r"\bQR\b", "Q R"),
     (r"\bPNG\b", "P N G"),
     (r"\bMP4\b", "M P 4"),
     (r"\bFPS\b", "F P S"),
     (r"\bH\.264\b", "H two sixty four"),
     (r"\bUSB\b", "U S B"),
-    (r"\bJSON\b", "J son"),
     (r"\bPR\b", "P R"),
-    (r"\btwin iphone ui\b", "twin iPhone U I"),
-    (r"\bAI\b", "A I"),
+    (r"\btwin iPhone UI\b", "twin iPhone U eye"),
+    (r"\bUI\b", "U eye"),
 ]
 
 
@@ -114,44 +113,51 @@ def save_wav(path: Path, data: np.ndarray, sr: int = SR) -> None:
     sf.write(path, data.astype(np.float32), sr, subtype="PCM_16")
 
 
-def synth_phrase(kokoro: Kokoro, text: str) -> tuple[np.ndarray, int]:
-    """Synthesize a line with crisp emphasis pauses (`||` = 340ms hero beat, `|` = 210ms breath)."""
+def load_voice_vector() -> np.ndarray:
+    bank = np.load(VOICES)
+    vec = sum(weight * bank[name] for name, weight in VOICE_BLEND)
+    return vec.astype(np.float32)
+
+
+def synth_phrase(kokoro: Kokoro, voice_vec: np.ndarray, text: str) -> tuple[np.ndarray, int]:
+    """Synthesize a line cleanly at 48 kHz with crisp brand pauses (`||` = 280ms, `|` = 180ms)."""
     tokens = re.split(r"\s*(\|\||\|)\s*", text.strip())
     chunks: list[np.ndarray] = []
-    out_sr = 24_000
     for tok in tokens:
         if not tok:
             continue
         if tok == "||":
-            chunks.append(np.zeros(int(0.34 * out_sr), dtype=np.float32))
+            chunks.append(np.zeros(int(0.28 * SR), dtype=np.float32))
             continue
         if tok == "|":
-            chunks.append(np.zeros(int(0.21 * out_sr), dtype=np.float32))
+            chunks.append(np.zeros(int(0.18 * SR), dtype=np.float32))
             continue
         say = spoken(tok)
-        part_speed = SPEED * 0.98 if len(say.split()) <= 2 else SPEED
-        samples, out_sr = kokoro.create(say, voice=VOICE, speed=part_speed, lang=LANG)
-        nz = np.flatnonzero(np.abs(samples) > 0.004)
+        part_speed = SPEED * 0.96 if len(say.split()) <= 2 else SPEED
+        samples, src_sr = kokoro.create(say, voice=voice_vec, speed=part_speed, lang=LANG)
+        nz = np.flatnonzero(np.abs(samples) > 0.008)
         if len(nz):
-            pad = int(0.03 * out_sr)
-            samples = samples[max(0, nz[0] - pad) : min(len(samples), nz[-1] + pad)]
-        chunks.append(samples.astype(np.float32))
-    joined = np.concatenate(chunks) if chunks else np.zeros(int(0.1 * out_sr), dtype=np.float32)
-    return joined, out_sr
+            samples = samples[max(0, nz[0] - int(0.03 * src_sr)) : min(len(samples), nz[-1] + int(0.08 * src_sr))]
+        up = resample_poly(samples, SR, src_sr).astype(np.float32)
+        chunks.append(up)
+    joined = np.concatenate(chunks) if chunks else np.zeros(int(0.1 * SR), dtype=np.float32)
+    return joined, SR
 
 
 def build_vo() -> dict[str, dict]:
     ensure_models()
     kokoro = Kokoro(str(MODEL), str(VOICES))
+    voice_vec = load_voice_vector()
     lines = json.loads((ROOT / "src" / "narration.json").read_text())
     meta: dict[str, dict] = {}
     VO_DIR.mkdir(parents=True, exist_ok=True)
     for key, text in lines.items():
-        samples, sr = synth_phrase(kokoro, text)
-        # Forward, present voice mastering normalized on spoken energy
-        active = samples[np.abs(samples) > 0.006]
-        rms = float(np.sqrt(np.mean(active**2))) if len(active) else 1.0
-        samples = np.tanh(samples * (0.165 / rms)) * 0.92
+        samples, sr = synth_phrase(kokoro, voice_vec, text)
+        # Clean 70 Hz high-pass + distortion-free peak normalization
+        samples = hp(samples, 70.0, 2).astype(np.float32)
+        peak = float(np.max(np.abs(samples)))
+        if peak > 1e-6:
+            samples = samples * (0.90 / peak)
         out = VO_DIR / f"{key}.wav"
         save_wav(out, samples, sr)
         dur = len(samples) / sr
@@ -363,7 +369,7 @@ def build_sfx() -> None:
 if __name__ == "__main__":
     print("Generating Twin launch audio...")
     build_vo()
-    build_music(AUDIO / "launch-music.wav", 52.0, bpm=116.0, energetic=True)
-    build_music(AUDIO / "walk-music.wav", 150.0, bpm=100.0, energetic=False)
+    build_music(AUDIO / "launch-music.wav", 62.0, bpm=116.0, energetic=True)
+    build_music(AUDIO / "walk-music.wav", 165.0, bpm=100.0, energetic=False)
     build_sfx()
     print("Done.")

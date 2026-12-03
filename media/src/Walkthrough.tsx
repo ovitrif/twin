@@ -133,7 +133,7 @@ const RAW_CHAPTERS: Chapter[] = [
         duration: 17.5,
         caps: [
           [0.3, 'Script captures with twin shot and twin record', 'Drive screenshots and MP4 recordings from any terminal or coding agent over the local socket.', 'walk-cli-0'],
-          [7.8, 'Inspect iPhone screens with twin iphone ui', 'Reads the VoiceOver accessibility tree over USB as JSON with nothing installed on the phone.', 'walk-cli-1'],
+          [7.8, 'Inspect iPhone screens with twin iphone ui', 'Reads the live VoiceOver accessibility tree straight over USB as JSON.', 'walk-cli-1'],
         ],
       },
     ],

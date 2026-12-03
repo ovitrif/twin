@@ -33,9 +33,9 @@ const HookScene: React.FC = () => {
   const { fps } = useVideoConfig()
   const phonesIn = spring({ frame: f + 6, fps, config: { damping: 22, mass: 0.9 } })
   const out = fade(f, HOOK - 14, HOOK)
-  const barVis = fade(f, 56, 70) * (1 - fade(f, 108, 120))
-  const driftX = interpolate(f, [60, 106], [0, 14], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
-  const driftY = interpolate(f, [60, 106], [0, -8], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+  const barVis = fade(f, 70, 86) * (1 - fade(f, 162, 178))
+  const driftX = interpolate(f, [74, 154], [0, 14], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+  const driftY = interpolate(f, [74, 154], [0, -8], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
 
   return (
     <AbsoluteFill
@@ -450,7 +450,7 @@ const PairScene: React.FC = () => {
         }}
       >
         <AppWindow width={w} height={h} radius={20} border={false}>
-          <Clip src="02-pair" from={0.95} rate={0.95} width={w} height={h} />
+          <Clip src="02-pair" from={0.5} rate={0.9} width={w} height={h} />
         </AppWindow>
       </div>
     </AbsoluteFill>
@@ -467,7 +467,7 @@ const CaptureScene: React.FC = () => {
   const w = 668
   const h = 856
   // Highlight which beat is active as the capture video plays
-  const step = f < 78 ? 0 : f < 168 ? 1 : 2
+  const step = f < 92 ? 0 : f < 196 ? 1 : 2
 
   return (
     <AbsoluteFill style={{ opacity: 1 - out }}>
@@ -555,7 +555,7 @@ const CaptureScene: React.FC = () => {
         }}
       >
         <AppWindow width={w} height={h} radius={20} border={false}>
-          <Clip src="04-capture" from={0.2} rate={2.55} width={w} height={h} />
+          <Clip src="04-capture" from={0.2} rate={2.28} width={w} height={h} />
         </AppWindow>
       </div>
     </AbsoluteFill>
@@ -573,11 +573,11 @@ const CliScene: React.FC = () => {
   const cmd2 = 'twin record start && sleep 6 && twin record stop'
   const cmd3 = 'twin iphone ui --json | head -n 3'
 
-  const out1 = fade(f, 36, 44)
-  const line2 = fade(f, 52, 58)
-  const out2 = fade(f, 102, 110)
-  const line3 = fade(f, 118, 124)
-  const out3 = fade(f, 158, 168)
+  const out1 = fade(f, 40, 48)
+  const line2 = fade(f, 70, 76)
+  const out2 = fade(f, 126, 134)
+  const line3 = fade(f, 158, 164)
+  const out3 = fade(f, 204, 214)
 
   return (
     <AbsoluteFill
@@ -647,7 +647,7 @@ const CliScene: React.FC = () => {
           <div style={{ display: 'flex', gap: 14 }}>
             <span style={{ color: c.green }}>$</span>
             <span style={{ color: c.text }}>
-              <Typed text={cmd1} at={12} dur={20} color={c.green} />
+              <Typed text={cmd1} at={14} dur={22} color={c.green} />
             </span>
           </div>
           <div style={{ paddingLeft: 26, color: c.cyan, opacity: out1, transform: `translateY(${(1 - out1) * 5}px)` }}>
@@ -659,7 +659,7 @@ const CliScene: React.FC = () => {
           <div style={{ display: 'flex', gap: 14, opacity: line2 }}>
             <span style={{ color: c.green }}>$</span>
             <span style={{ color: c.text }}>
-              <Typed text={cmd2} at={56} dur={42} color={c.green} />
+              <Typed text={cmd2} at={74} dur={46} color={c.green} />
             </span>
           </div>
           <div style={{ paddingLeft: 26, color: c.cyan, opacity: out2, transform: `translateY(${(1 - out2) * 5}px)` }}>
@@ -671,7 +671,7 @@ const CliScene: React.FC = () => {
           <div style={{ display: 'flex', gap: 14, opacity: line3 }}>
             <span style={{ color: c.cyan }}>$</span>
             <span style={{ color: c.text }}>
-              <Typed text={cmd3} at={122} dur={32} color={c.cyan} />
+              <Typed text={cmd3} at={162} dur={36} color={c.cyan} />
             </span>
           </div>
           <div
@@ -793,10 +793,10 @@ const HITS: Hit[] = [
   { name: 'whoosh', at: AT.menubar - 4, volume: 0.26 },
   { name: 'whoosh', at: AT.pair - 4, volume: 0.26 },
   { name: 'whoosh', at: AT.capture - 4, volume: 0.26 },
-  { name: 'shutter', at: AT.capture + 78, volume: 0.34 },
+  { name: 'shutter', at: AT.capture + 92, volume: 0.34 },
   { name: 'whoosh', at: AT.cli - 4, volume: 0.26 },
-  { name: 'tick', at: AT.cli + 36, volume: 0.2 },
-  { name: 'tick', at: AT.cli + 102, volume: 0.2 },
+  { name: 'tick', at: AT.cli + 40, volume: 0.2 },
+  { name: 'tick', at: AT.cli + 126, volume: 0.2 },
   { name: 'shimmer', at: AT.outro + 8, volume: 0.34 },
 ]
 
