@@ -65,6 +65,8 @@ function findChromium() {
   return fs.existsSync(sys) ? sys : undefined
 }
 
+const STILLS_ONLY = process.argv.includes('--stills-only')
+
 async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true })
   fs.mkdirSync(STILLS_DIR, { recursive: true })
@@ -184,167 +186,179 @@ async function main() {
 
     // Start real-time CDP screenshot loop (~28-30 fps) with exact timestamps
     const cdp = await context.newCDPSession(page)
-    let recording = true
-    const frames = []
-    const t0 = performance.now()
 
-    const captureLoop = (async () => {
-      let idx = 0
-      while (recording) {
-        try {
-          const ts = (performance.now() - t0) / 1000
-          const { data } = await cdp.send('Page.captureScreenshot', {
-            format: 'jpeg',
-            quality: 96,
-            clip,
-            captureBeyondViewport: true,
-          })
-          const fname = path.join(tmpDir, `${String(idx).padStart(5, '0')}.jpg`)
-          fs.writeFileSync(fname, Buffer.from(data, 'base64'))
-          frames.push({ file: fname, ts })
-          idx++
-          const elapsed = (performance.now() - t0) / 1000 - ts
-          const wait = Math.max(2, 33 - elapsed * 1000)
-          await sleep(wait)
-        } catch {
-          break
-        }
-      }
-    })()
-
-    const snapStill = async (name) => {
+    const snapStill = async (name, customClip) => {
       await hideCursor()
       await sleep(160)
       const { data } = await cdp.send('Page.captureScreenshot', {
         format: 'png',
-        clip,
+        clip: customClip ?? clip,
         captureBeyondViewport: true,
       })
       fs.writeFileSync(path.join(STILLS_DIR, name), Buffer.from(data, 'base64'))
-      console.log(`  still ${name}`)
+      console.log(`  still ${name} (${(customClip ?? clip).width}x${(customClip ?? clip).height} @2x)`)
     }
 
-    // --- Choreography (~22 seconds total) ---
-    // Mark 0: Initial idle state with Both selected
-    await sleep(900)
-    // Switch target: Android -> iPhone -> Both (shows concentric animated blue ring & sliding pill)
-    await clickEl('[data-cap="target-android"]')
-    await sleep(850)
-    await clickEl('[data-cap="target-iphone"]')
-    await sleep(850)
-    await clickEl('[data-cap="target-both"]')
-    await sleep(900)
+    if (!STILLS_ONLY) {
+      let recording = true
+      const frames = []
+      const t0 = performance.now()
 
-    // Take a screenshot (Shot ⌘S -> flash + saved thumbnail toast)
-    await clickEl('[data-cap="shot"]')
-    await sleep(1900)
+      const captureLoop = (async () => {
+        let idx = 0
+        while (recording) {
+          try {
+            const ts = (performance.now() - t0) / 1000
+            const { data } = await cdp.send('Page.captureScreenshot', {
+              format: 'jpeg',
+              quality: 96,
+              clip,
+              captureBeyondViewport: true,
+            })
+            const fname = path.join(tmpDir, `${String(idx).padStart(5, '0')}.jpg`)
+            fs.writeFileSync(fname, Buffer.from(data, 'base64'))
+            frames.push({ file: fname, ts })
+            idx++
+            const elapsed = (performance.now() - t0) / 1000 - ts
+            const wait = Math.max(2, 33 - elapsed * 1000)
+            await sleep(wait)
+          } catch {
+            break
+          }
+        }
+      })()
 
-    // Start recording (Record ⌘R -> red outer ring + live timer + touch dots on both phones)
-    await clickEl('[data-cap="rec"]')
-    await sleep(600)
-    await clickEl('[data-phone="android"]', -10, 40)
-    await sleep(700)
-    await clickEl('[data-phone="iphone"]', 18, -30)
-    await sleep(700)
-    await clickEl('[data-phone="iphone"]', -24, 95)
-    await sleep(650)
-    await clickEl('[data-phone="android"]', 22, -45)
-    await sleep(550)
+      // --- Choreography (~22 seconds total) ---
+      await sleep(900)
+      await clickEl('[data-cap="target-android"]')
+      await sleep(850)
+      await clickEl('[data-cap="target-iphone"]')
+      await sleep(850)
+      await clickEl('[data-cap="target-both"]')
+      await sleep(900)
 
-    // Stop recording -> saved toast drops below bar
-    await clickEl('[data-cap="stop"]')
-    await sleep(1500)
+      await clickEl('[data-cap="shot"]')
+      await sleep(1900)
 
-    // Click Trim -> inline trim scrubber opens!
-    await clickEl('[data-toast-act="trim"]')
-    await sleep(1500)
-    await clickEl('[data-toast-act="trim-save"]')
-    await sleep(1100)
+      await clickEl('[data-cap="rec"]')
+      await sleep(600)
+      await clickEl('[data-phone="android"]', -10, 40)
+      await sleep(700)
+      await clickEl('[data-phone="iphone"]', 18, -30)
+      await sleep(700)
+      await clickEl('[data-phone="iphone"]', -24, 95)
+      await sleep(650)
+      await clickEl('[data-phone="android"]', 22, -45)
+      await sleep(550)
 
-    // Open Captures popover (Recent captures with Show, Copy, Trim, Show All in Finder)
-    await clickEl('[data-cap="captures"]')
-    await sleep(2300)
+      await clickEl('[data-cap="stop"]')
+      await sleep(1500)
 
-    // Open Settings popover (Capture settings: Show touches, Window frame, 60/30 fps, Save to)
-    await clickEl('[data-cap="settings"]')
-    await sleep(2500)
+      await clickEl('[data-toast-act="trim"]')
+      await sleep(1500)
+      await clickEl('[data-toast-act="trim-save"]')
+      await sleep(1100)
 
-    // Close settings back to clean idle
-    await clickEl('[data-cap="settings"]')
-    await hideCursor()
-    await sleep(700)
+      await clickEl('[data-cap="captures"]')
+      await sleep(2300)
 
-    // Stop capture loop
-    recording = false
-    await captureLoop
-    console.log(`Captured ${frames.length} frames over ${frames.at(-1).ts.toFixed(2)}s`)
+      await clickEl('[data-cap="settings"]')
+      await sleep(2500)
 
-    // Write ffmpeg concat demuxer file using exact frame durations so timing is 100% real-time!
-    const listPath = path.join(tmpDir, 'frames.txt')
-    const lines = []
-    for (let i = 0; i < frames.length; i++) {
-      const dur = i + 1 < frames.length ? Math.max(0.015, frames[i + 1].ts - frames[i].ts) : 0.033
-      lines.push(`file '${frames[i].file}'`)
-      lines.push(`duration ${dur.toFixed(4)}`)
+      await clickEl('[data-cap="settings"]')
+      await hideCursor()
+      await sleep(700)
+
+      recording = false
+      await captureLoop
+      console.log(`Captured ${frames.length} frames over ${frames.at(-1).ts.toFixed(2)}s`)
+
+      const listPath = path.join(tmpDir, 'frames.txt')
+      const lines = []
+      for (let i = 0; i < frames.length; i++) {
+        const dur = i + 1 < frames.length ? Math.max(0.015, frames[i + 1].ts - frames[i].ts) : 0.033
+        lines.push(`file '${frames[i].file}'`)
+        lines.push(`duration ${dur.toFixed(4)}`)
+      }
+      lines.push(`file '${frames.at(-1).file}'`)
+      fs.writeFileSync(listPath, lines.join('\n') + '\n')
+
+      const outMp4 = path.join(OUT_DIR, '04-capture.mp4')
+      execFileSync(
+        'ffmpeg',
+        [
+          '-y',
+          '-f',
+          'concat',
+          '-safe',
+          '0',
+          '-i',
+          listPath,
+          '-vf',
+          'fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p',
+          '-c:v',
+          'libx264',
+          '-preset',
+          'slow',
+          '-crf',
+          '14',
+          '-pix_fmt',
+          'yuv420p',
+          '-movflags',
+          '+faststart',
+          outMp4,
+        ],
+        { stdio: 'pipe' },
+      )
+      const probe = execFileSync(
+        'ffprobe',
+        ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,duration', '-of', 'csv=p=0', outMp4],
+        { encoding: 'utf8' },
+      ).trim()
+      console.log(`  encoded 04-capture.mp4: ${probe}`)
     }
-    lines.push(`file '${frames.at(-1).file}'`)
-    fs.writeFileSync(listPath, lines.join('\n') + '\n')
 
-    const outMp4 = path.join(OUT_DIR, '04-capture.mp4')
-    execFileSync(
-      'ffmpeg',
-      [
-        '-y',
-        '-f',
-        'concat',
-        '-safe',
-        '0',
-        '-i',
-        listPath,
-        '-vf',
-        'fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p',
-        '-c:v',
-        'libx264',
-        '-preset',
-        'slow',
-        '-crf',
-        '14',
-        '-pix_fmt',
-        'yuv420p',
-        '-movflags',
-        '+faststart',
-        outMp4,
-      ],
-      { stdio: 'pipe' },
-    )
-    const probe = execFileSync(
-      'ffprobe',
-      ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,duration', '-of', 'csv=p=0', outMp4],
-      { encoding: 'utf8' },
-    ).trim()
-    console.log(`  encoded 04-capture.mp4: ${probe}`)
+    // Switch page to transparent alpha background and compute tight bounds around
+    // phones + ring + bar + toast so social slides float directly on the canvas with zero cards.
+    await page.evaluate(() => {
+      document.documentElement.style.background = 'transparent'
+      document.body.style.background = 'transparent'
+    })
+    await cdp.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } })
 
-    // Now snap crisp clean stills (cursor hidden) for the Product Hunt gallery!
-    // 1. Recording state with red ring + touch dot
+    // Trigger recording + stop once to measure the full toast height cleanly, and seed captures
+    await page.locator('#capture-demo [data-cap="shot"]').click()
+    await sleep(300)
     await page.locator('#capture-demo [data-cap="rec"]').click()
-    await sleep(1400)
+    await sleep(1300)
     const ipBox = await page.locator('#capture-demo [data-phone="iphone"]').boundingBox()
     await page.mouse.click(ipBox.x + ipBox.width * 0.52, ipBox.y + ipBox.height * 0.48)
     await sleep(120)
-    await snapStill('capture-recording.png')
+
+    const tightClip = await page.evaluate(() => {
+      const stage = document.querySelector('#capture-demo .cap-stage')
+      const ring = stage.querySelector('.cap-ring').getBoundingClientRect()
+      const bar = stage.querySelector('.cap-bar').getBoundingClientRect()
+      const toast = stage.querySelector('.cap-toast').getBoundingClientRect()
+      const left = Math.floor(Math.min(ring.left, bar.left) - 10)
+      const right = Math.ceil(Math.max(ring.right, bar.right, toast.right) + 10)
+      const top = Math.floor(ring.top - 10)
+      const bottom = Math.ceil(Math.max(bar.bottom, toast.bottom) + 12)
+      return { x: left, y: top, width: right - left, height: bottom - top, scale: 2 }
+    })
+
+    await snapStill('capture-recording.png', tightClip)
     await page.locator('#capture-demo [data-cap="stop"]').click()
     await sleep(600)
-    await snapStill('capture-toast.png')
+    await snapStill('capture-toast.png', tightClip)
 
-    // 2. Recent captures glass popover
     await page.locator('#capture-demo [data-cap="captures"]').click()
     await sleep(400)
-    await snapStill('capture-recent.png')
+    await snapStill('capture-recent.png', tightClip)
 
-    // 3. Capture settings glass popover
     await page.locator('#capture-demo [data-cap="settings"]').click()
     await sleep(400)
-    await snapStill('capture-settings.png')
+    await snapStill('capture-settings.png', tightClip)
   } finally {
     await browser.close()
     server.close()

@@ -231,11 +231,11 @@ function buildSlides() {
     </div>
   </div>`)
 
-  // 3. Built-in Capture bar, 60 fps recordings & glass popovers
+  // 3. Built-in Capture bar, 60 fps recordings & glass popovers (floating directly on canvas, zero wrapper cards)
   const ph3 = wrapHtml(`
   <div class="canvas">
-    <div class="header">
-      <h1>Shoot, record, and trim in place.</h1>
+    <div class="header" style="left:54px; right:54px; top:30px;">
+      <h1 style="font-size:35px;">Shoot, record, and trim in place.</h1>
       <div class="hints">
         <span>Phone-res PNG</span>
         <span>60 fps H.264 MP4</span>
@@ -243,19 +243,15 @@ function buildSlides() {
       </div>
     </div>
 
-    <div style="position:absolute; left:72px; right:72px; top:112px; display:flex; justify-content:center; gap:36px; align-items:flex-start;">
-      <div style="display:flex; flex-direction:column; gap:10px; align-items:center;">
-        <div style="width:486px; height:594px; border-radius:16px; overflow:hidden; border:1px solid rgba(255,255,255,0.09); box-shadow:0 28px 72px rgba(0,0,0,0.68); background:#0b0c0e;">
-          <img src="${capRec}" style="width:100%; height:100%; object-fit:contain;">
-        </div>
-        <div style="font-size:14px; font-weight:500; color:#9fa2aa;">Red outer ring stays out of the video with live touch dots</div>
+    <div style="position:absolute; left:40px; right:40px; top:84px; bottom:18px; display:flex; justify-content:center; gap:52px; align-items:flex-start;">
+      <div style="display:flex; flex-direction:column; align-items:center; gap:6px; height:100%;">
+        <img src="${capRec}" style="height:630px; width:auto; display:block; filter:drop-shadow(0 26px 54px rgba(0,0,0,0.62));">
+        <div style="font-size:14.5px; font-weight:500; color:#9fa2aa; margin-top:auto;">Red outer ring stays out of the video with live touch dots</div>
       </div>
 
-      <div style="display:flex; flex-direction:column; gap:10px; align-items:center;">
-        <div style="width:486px; height:594px; border-radius:16px; overflow:hidden; border:1px solid rgba(255,255,255,0.09); box-shadow:0 28px 72px rgba(0,0,0,0.68); background:#0b0c0e;">
-          <img src="${capRecent}" style="width:100%; height:100%; object-fit:contain;">
-        </div>
-        <div style="font-size:14px; font-weight:500; color:#9fa2aa;">Recent captures popover, saved thumbnail toast, and inline trim</div>
+      <div style="display:flex; flex-direction:column; align-items:center; gap:6px; height:100%;">
+        <img src="${capRecent}" style="height:630px; width:auto; display:block; filter:drop-shadow(0 26px 54px rgba(0,0,0,0.62));">
+        <div style="font-size:14.5px; font-weight:500; color:#9fa2aa; margin-top:auto;">Recent captures popover, saved thumbnail toast, and inline trim</div>
       </div>
     </div>
   </div>`)
