@@ -14,7 +14,8 @@ export const c = {
   bar: 'rgba(28, 28, 31, 0.92)',
   green: '#3ddc84',
   cyan: '#5ec8f0',
-  headingGradient: 'linear-gradient(125deg, #d6fbe6 0%, #6eeaa6 26%, #3ddc84 52%, #2fb6d6 80%, #5ec8f0 100%)',
+  // Strictly two Twin brand colors (emerald green -> cyan) on a crisp oblique angle
+  headingGradient: 'linear-gradient(115deg, #3ddc84 0%, #5ec8f0 100%)',
   text: '#ffffff',
   muted: 'rgba(255, 255, 255, 0.80)',
   dim: 'rgba(255, 255, 255, 0.66)',

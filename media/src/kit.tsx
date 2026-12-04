@@ -319,6 +319,7 @@ export const HeroTitle: React.FC<{
       <div
         style={{
           color: '#ffffff',
+          textShadow: '0 6px 24px rgba(0, 0, 0, 0.55)',
           opacity: Math.min(1, p1 * 1.4),
           transform: `translateY(${(1 - p1) * 18}px)`,
         }}
@@ -334,11 +335,12 @@ export const HeroTitle: React.FC<{
         <span
           style={{
             display: 'inline-block',
-            paddingBottom: '0.06em',
+            paddingBottom: '0.08em',
             backgroundImage: c.headingGradient,
             WebkitBackgroundClip: 'text',
             backgroundClip: 'text',
             color: 'transparent',
+            filter: 'drop-shadow(0 8px 22px rgba(0, 0, 0, 0.62)) drop-shadow(0 0 28px rgba(61, 220, 132, 0.24))',
           }}
         >
           {accent}
@@ -396,11 +398,12 @@ export const Words: React.FC<{
             fontWeight: weight,
             letterSpacing: `${tracking}em`,
             lineHeight,
-            paddingBottom: '0.06em',
+            paddingBottom: '0.08em',
             backgroundImage: c.headingGradient,
             WebkitBackgroundClip: 'text',
             backgroundClip: 'text',
             color: 'transparent',
+            filter: 'drop-shadow(0 8px 22px rgba(0, 0, 0, 0.62)) drop-shadow(0 0 28px rgba(61, 220, 132, 0.24))',
           }}
         >
           {text}
@@ -457,11 +460,12 @@ export const Glint: React.FC<{ children: React.ReactNode; a?: number; b?: number
     <span
       style={{
         display: 'inline-block',
-        paddingBottom: '0.04em',
-        backgroundImage: `linear-gradient(105deg, transparent ${pos - 16}%, rgba(255,255,255,0.88) ${pos}%, transparent ${pos + 16}%), ${c.headingGradient}`,
+        paddingBottom: '0.06em',
+        backgroundImage: `linear-gradient(105deg, transparent ${pos - 16}%, rgba(255,255,255,0.82) ${pos}%, transparent ${pos + 16}%), ${c.headingGradient}`,
         WebkitBackgroundClip: 'text',
         backgroundClip: 'text',
         color: 'transparent',
+        filter: 'drop-shadow(0 10px 28px rgba(0, 0, 0, 0.64)) drop-shadow(0 0 32px rgba(61, 220, 132, 0.24))',
       }}
     >
       {children}
