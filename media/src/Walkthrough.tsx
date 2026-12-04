@@ -1,6 +1,6 @@
 import React from 'react'
 import { AbsoluteFill, Img, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion'
-import { AppWindow, Backdrop, Clip, Glint, Lights, Logo, MacMenuBar, TouchDot, Typed, Words, ease, fade } from './kit'
+import { AppWindow, Backdrop, type BgVariant, Clip, Glint, Lights, Logo, MacCursor, MacMenuBar, MirrorTitleBar, TouchDot, Typed, Words, ease, fade } from './kit'
 import { type Cue, type Hit, Music, Sfx, Voice, checkCues, voFrames } from './sound'
 import { FPS, c, mono, sans } from './theme'
 
@@ -269,45 +269,23 @@ const MirrorShotView: React.FC<{ shot: MirrorShot; dur: number; chapter: string 
       >
         {/* Portrait dual-phone stage */}
         <div style={{ position: 'relative', opacity: 1 - rotateT, transform: `scale(${1 - rotateT * 0.05})` }}>
-          <div
-            style={{
-              position: 'absolute',
-              top: -46,
-              left: '50%',
-              transform: `translateX(-50%) translateY(${(1 - barVis) * 8}px)`,
-              opacity: barVis,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-              padding: '7px 16px',
-              borderRadius: 999,
-              background: c.bar,
-              border: '1px solid rgba(255,255,255,0.12)',
-              fontFamily: sans,
-              fontSize: 14,
-              color: c.text,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <span style={{ display: 'flex', gap: 6 }}>
-              <span style={{ width: 9, height: 9, borderRadius: 5, background: '#ff5f57' }} />
-              <span style={{ width: 9, height: 9, borderRadius: 5, background: '#febc2e' }} />
-              <span style={{ width: 9, height: 9, borderRadius: 5, background: '#28c840' }} />
-            </span>
-            <span>Pixel 10 Pro and iPhone</span>
-          </div>
-
-          <div style={{ display: 'flex', gap: 18 }}>
-            <div style={{ position: 'relative', width: 310, height: 692, borderRadius: 42, overflow: 'hidden', boxShadow: '0 0 0 1px rgba(255,255,255,0.15)' }}>
-              <Img src={staticFile('assets/hero-android.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-              <TouchDot x={155} y={440} at={215} />
-              <TouchDot x={190} y={510} at={275} />
+          <div style={{ display: 'flex', gap: 18, position: 'relative' }}>
+            <div style={{ position: 'relative', width: 310, height: 692 }}>
+              <MirrorTitleBar width={310} title="Pixel 10 Pro" opacity={barVis} yOffset={(1 - barVis) * 6} />
+              <div style={{ position: 'relative', width: 310, height: 692, borderRadius: 42, overflow: 'hidden', boxShadow: '0 0 0 1px rgba(255,255,255,0.15)' }}>
+                <Img src={staticFile('assets/hero-android.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                <TouchDot x={155} y={440} at={215} />
+                <TouchDot x={190} y={510} at={275} />
+              </div>
             </div>
-            <div style={{ position: 'relative', width: 319, height: 692, borderRadius: 44, overflow: 'hidden', boxShadow: '0 0 0 1px rgba(255,255,255,0.15)' }}>
-              <Img src={staticFile('assets/hero-iphone.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-              <TouchDot x={160} y={380} at={240} />
-              <TouchDot x={150} y={495} at={305} />
+            <div style={{ position: 'relative', width: 319, height: 692 }}>
+              <div style={{ position: 'relative', width: 319, height: 692, borderRadius: 44, overflow: 'hidden', boxShadow: '0 0 0 1px rgba(255,255,255,0.15)' }}>
+                <Img src={staticFile('assets/hero-iphone.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                <TouchDot x={160} y={380} at={240} />
+                <TouchDot x={150} y={495} at={305} />
+              </div>
             </div>
+            <MacCursor x={155} y={190} opacity={barVis} />
           </div>
 
           {/* Shared clipboard toast indicator */}
@@ -546,9 +524,10 @@ const VideoShotView: React.FC<{ shot: VideoShot; dur: number; chapter: string }>
   const isWide = sw >= 800
   if (!isWide) {
     const rightMargin = sw < 500 ? 220 : 120
+    const trayX = 1920 - rightMargin - w / 2
     return (
       <AbsoluteFill style={{ opacity: 1 - out }}>
-        {shot.menuBar && <MacMenuBar />}
+        {shot.menuBar && <MacMenuBar trayX={trayX} />}
 
         <div
           style={{
@@ -656,7 +635,7 @@ const ChapterCard: React.FC<{ n: number; total: number; title: string }> = ({ n,
       <div style={{ fontFamily: sans, fontSize: 22, fontWeight: 500, color: c.muted }}>
         Part {n + 1} of {total}
       </div>
-      <Words text={title} size={86} weight={700} align="center" at={3} stagger={3} tracking={-0.035} />
+      <Words text={title} size={86} weight={700} align="center" at={3} stagger={3} tracking={-0.035} gradient />
       <div
         style={{
           width: lineW,
@@ -754,30 +733,46 @@ const End: React.FC = () => {
   const f = useCurrentFrame()
   const { fps } = useVideoConfig()
   const s = spring({ frame: f, fps, config: { damping: 24, mass: 0.85 } })
+  const qrIn = spring({ frame: f - 14, fps, config: { damping: 24, mass: 0.9 } })
   return (
-    <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 28 }}>
+    <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 24 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 30, opacity: s, transform: `translateY(${(1 - s) * 16}px)` }}>
-        <Logo size={110} glow={24} draw={interpolate(f, [0, 28], [0, 1], { extrapolateRight: 'clamp' })} />
-        <div style={{ fontFamily: sans, fontWeight: 800, fontSize: 112, letterSpacing: '-0.045em', lineHeight: 1 }}>
+        <Logo size={104} glow={24} draw={interpolate(f, [0, 28], [0, 1], { extrapolateRight: 'clamp' })} />
+        <div style={{ fontFamily: sans, fontWeight: 800, fontSize: 108, letterSpacing: '-0.045em', lineHeight: 1 }}>
           <Glint a={16} b={58}>Twin</Glint>
         </div>
       </div>
       <Words
         text="Android and iPhone, driven from your Mac."
-        size={38}
+        size={36}
         weight={500}
-        color={c.text}
+        color={c.muted}
         align="center"
-        at={14}
+        at={10}
         stagger={2}
         tracking={-0.018}
         accent={{ Android: c.green, iPhone: c.cyan }}
       />
-      <div style={{ fontFamily: mono, fontSize: 28, color: c.text, marginTop: 10, opacity: fade(f, 26, 40) }}>
-        ovitrif.com/apps/twin
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: 18,
+          marginTop: 18,
+          opacity: Math.min(1, qrIn * 1.4),
+          transform: `translateY(${(1 - qrIn) * 18}px) scale(${0.96 + qrIn * 0.04})`,
+        }}
+      >
+        <div style={{ padding: 14, borderRadius: 22, background: '#ffffff', boxShadow: '0 0 0 1px rgba(255,255,255,0.2)' }}>
+          <Img src={staticFile('assets/repo-qr.svg')} style={{ width: 176, height: 176, display: 'block', borderRadius: 8 }} />
+        </div>
+        <div style={{ fontFamily: mono, fontSize: 28, fontWeight: 600, color: c.text }}>
+          github.com/ovitrif/twin
+        </div>
       </div>
-      <div style={{ display: 'flex', gap: 32, fontFamily: sans, fontSize: 20, color: c.dim, opacity: fade(f, 36, 50) }}>
-        <span>github.com/ovitrif/twin</span>
+      <div style={{ display: 'flex', gap: 32, fontFamily: sans, fontSize: 19, color: c.dim, opacity: fade(f, 32, 46) }}>
+        <span>ovitrif.com/apps/twin</span>
         <span>Apple silicon</span>
         <span>macOS</span>
         <span>CLI</span>
@@ -787,9 +782,9 @@ const End: React.FC = () => {
   )
 }
 
-export const Walkthrough: React.FC = () => (
+export const Walkthrough: React.FC<{ bgVariant?: BgVariant }> = ({ bgVariant = 'website' }) => (
   <AbsoluteFill style={{ background: c.bg }}>
-    <Backdrop glow={0.85} />
+    <Backdrop glow={0.85} variant={bgVariant} />
     <Sequence durationInFrames={INTRO}>
       <Intro />
     </Sequence>

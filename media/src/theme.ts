@@ -6,7 +6,7 @@ export const mono = loadMono('normal', { weights: ['400', '500', '600'], subsets
 
 export const FPS = 30
 
-// Exact Twin website palette (ovitrif.com/apps/twin/)
+// Exact Twin website palette (ovitrif.com/apps/twin/) with bright translucent white secondary copy
 export const c = {
   bg: '#131315',
   surface: 'linear-gradient(180deg, #2a2a2c 0%, #1f1f21 60%, #1b1b1d 100%)',
@@ -14,8 +14,9 @@ export const c = {
   bar: 'rgba(28, 28, 31, 0.92)',
   green: '#3ddc84',
   cyan: '#5ec8f0',
-  text: '#f2f3f5',
-  muted: '#9fa2aa',
-  dim: '#8e9199',
-  line: 'rgba(255,255,255,0.09)',
+  headingGradient: 'linear-gradient(180deg, #d6fbe6 0%, #6eeaa6 32%, #3ddc84 52%, #2fb6d6 82%, #5ec8f0 100%)',
+  text: '#ffffff',
+  muted: 'rgba(255, 255, 255, 0.80)',
+  dim: 'rgba(255, 255, 255, 0.66)',
+  line: 'rgba(255, 255, 255, 0.14)',
 }

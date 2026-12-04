@@ -1,11 +1,185 @@
-import React from 'react'
+import React, { useLayoutEffect, useRef } from 'react'
 import { AbsoluteFill, OffthreadVideo, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion'
 import { FPS, c, mono, sans } from './theme'
+
+export type BgVariant = 'website' | 'smoke' | 'nebula'
+export type BarVariant = 'hover-switch' | 'android-only'
 
 export const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
 
 export const fade = (f: number, a: number, b: number, from = 0, to = 1) =>
   interpolate(f, [a, b], [from, to], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+
+// Deterministic 2D value noise + 5-octave domain-warped fBm (ported directly from ovitrif.com/apps/twin/ #shader)
+const fract = (x: number) => x - Math.floor(x)
+const hash2 = (x: number, y: number) => fract(Math.sin(x * 127.1 + y * 311.7) * 43758.5453123)
+const smoothstep = (e0: number, e1: number, x: number) => {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)))
+  return t * t * (3 - 2 * t)
+}
+const noise2 = (px: number, py: number) => {
+  const ix = Math.floor(px)
+  const iy = Math.floor(py)
+  const fx = px - ix
+  const fy = py - iy
+  const ux = fx * fx * (3 - 2 * fx)
+  const uy = fy * fy * (3 - 2 * fy)
+  const a = hash2(ix, iy)
+  const b = hash2(ix + 1, iy)
+  const c0 = hash2(ix, iy + 1)
+  const d = hash2(ix + 1, iy + 1)
+  return a + (b - a) * ux + (c0 - a) * uy + (a - b - c0 + d) * ux * uy
+}
+const fbm = (px: number, py: number) => {
+  let v = 0
+  let a = 0.5
+  let x = px
+  let y = py
+  for (let i = 0; i < 5; i++) {
+    v += a * noise2(x, y)
+    x *= 2.03
+    y *= 2.03
+    a *= 0.5
+  }
+  return v
+}
+
+/**
+ * Cloudy, organic domain-warped fBm backdrop matching ovitrif.com/apps/twin/'s WebGL shader,
+ * with grayish mist clouds, deep dark pockets, subtle Twin green/cyan glows, and fine static dither
+ * so 8-bit H.264 encodes cleanly without concentric gradient rings.
+ */
+export const Backdrop: React.FC<{ glow?: number; variant?: BgVariant }> = ({ variant = 'website' }) => {
+  const f = useCurrentFrame()
+  const { fps } = useVideoConfig()
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+
+  useLayoutEffect(() => {
+    const cv = canvasRef.current
+    if (!cv) return
+    const ctx = cv.getContext('2d')
+    if (!ctx) return
+    const w = cv.width
+    const h = cv.height
+    const img = ctx.createImageData(w, h)
+    const data = img.data
+
+    // Slow, calm atmospheric drift across the video
+    const sec = f / fps
+    const t = 12.0 * 0.045 + sec * 0.016
+    const aspect = w / h
+
+    // Variant palette parameters: base dark ground, grey cloud mist, and Twin green/cyan shader blobs
+    const cfg =
+      variant === 'smoke'
+        ? {
+            baseR: 13,
+            baseG: 14,
+            baseB: 16,
+            mistR: 54,
+            mistG: 57,
+            mistB: 64,
+            mistStrength: 0.92,
+            mistLo: 0.30,
+            mistHi: 0.78,
+            greenAmp: 0.0,
+            cyanAmp: 0.0,
+            grain: 3.4,
+          }
+        : variant === 'nebula'
+          ? {
+              baseR: 11,
+              baseG: 12,
+              baseB: 14,
+              mistR: 62,
+              mistG: 66,
+              mistB: 75,
+              mistStrength: 0.96,
+              mistLo: 0.28,
+              mistHi: 0.76,
+              greenAmp: 0.30,
+              cyanAmp: 0.28,
+              grain: 3.8,
+            }
+          : {
+              // 'website': closest to ovitrif.com/apps/twin/ #shader + soft cloudy charcoal mist
+              baseR: 16,
+              baseG: 16,
+              baseB: 19,
+              mistR: 48,
+              mistG: 51,
+              mistB: 57,
+              mistStrength: 0.85,
+              mistLo: 0.31,
+              mistHi: 0.78,
+              greenAmp: 0.20,
+              cyanAmp: 0.18,
+              grain: 1.2,
+            }
+
+    const ax = 0.70 + 0.05 * Math.sin(t * 2.4)
+    const ay = 0.40 + 0.05 * Math.cos(t * 1.9)
+    const bx = 0.86 + 0.05 * Math.cos(t * 2.1)
+    const by = 0.72 + 0.05 * Math.sin(t * 2.6)
+    const cx = 0.24 + 0.05 * Math.sin(t * 1.6 + 1.2)
+    const cy = 0.66 + 0.04 * Math.cos(t * 1.8)
+
+    let p = 0
+    for (let y = 0; y < h; y++) {
+      const uvY = y / h
+      for (let x = 0; x < w; x++) {
+        const uvX = x / w
+        const qx = uvX * aspect
+        const qy = uvY
+
+        const wx = fbm(qx * 1.35 + t, qy * 1.35 + t * 0.6)
+        const wy = fbm(qx * 1.35 - t + 3.7, qy * 1.35 - t * 0.5 + 1.9)
+        const field = fbm(qx * 1.65 + wx * 1.65 + t * 0.5, qy * 1.65 + wy * 1.65 - t * 0.32)
+
+        // Sculpted grey cloud mist with distinct dark pockets (smoothstep keeps valleys deep dark)
+        const cloudMask = smoothstep(cfg.mistLo, cfg.mistHi, field)
+        // Secondary broad blob mask so some regions stay true deep black
+        const blobA = smoothstep(0.76, 0.06, Math.hypot((uvX - ax) * 1.05, uvY - ay))
+        const blobB = smoothstep(0.68, 0.06, Math.hypot((uvX - bx) * 1.05, uvY - by))
+        const blobC = smoothstep(0.72, 0.08, Math.hypot((uvX - cx) * 1.05, uvY - cy))
+
+        const mist = cloudMask * (0.28 + 0.72 * Math.max(blobA * 0.85, blobC * 0.92, blobB * 0.75)) * cfg.mistStrength
+        // Subtle Twin green (#3ddc84) & cyan (#5ec8f0) organic shader clouds
+        const gGlow = blobA * (0.3 + 0.7 * field) * cfg.greenAmp
+        const cGlow = blobB * (0.28 + 0.72 * field) * cfg.cyanAmp
+
+        // Static spatial dither grain (breaks up 8-bit quantization cleanly without shimmering)
+        const dither = (hash2(x * 1.13, y * 1.37) - 0.5) * cfg.grain
+
+        let r = cfg.baseR + (cfg.mistR - cfg.baseR) * mist + 61 * gGlow + 94 * cGlow + dither
+        let g = cfg.baseG + (cfg.mistG - cfg.baseG) * mist + 220 * gGlow + 200 * cGlow + dither
+        let b = cfg.baseB + (cfg.mistB - cfg.baseB) * mist + 132 * gGlow + 240 * cGlow + dither
+
+        data[p++] = r < 0 ? 0 : r > 255 ? 255 : r
+        data[p++] = g < 0 ? 0 : g > 255 ? 255 : g
+        data[p++] = b < 0 ? 0 : b > 255 ? 255 : b
+        data[p++] = 255
+      }
+    }
+    ctx.putImageData(img, 0, 0)
+  }, [f, fps, variant])
+
+  return (
+    <AbsoluteFill style={{ background: c.bg, overflow: 'hidden' }}>
+      <canvas
+        ref={canvasRef}
+        width={480}
+        height={270}
+        style={{
+          width: '100%',
+          height: '100%',
+          display: 'block',
+          imageRendering: 'auto',
+        }}
+      />
+    </AbsoluteFill>
+  )
+}
 
 /** Twin's official Cast mark (cyan top frame + green signal arcs) with animated draw. */
 export const Logo: React.FC<{ size?: number; draw?: number; glow?: number; plate?: boolean }> = ({
@@ -75,14 +249,91 @@ export const Logo: React.FC<{ size?: number; draw?: number; glow?: number; plate
 }
 
 /**
- * Pure solid Twin website canvas (#131315) — matches ovitrif.com/apps/twin/ with zero dark-gradient
- * banding in 8-bit H.264 video. Visual energy comes from the crisp UI, typography, and green/cyan accents.
+ * Exact replica of Twin's real floating mirror title bar from apple/Sources/MirrorUI/WindowStyler.swift:
+ * - height: 28px, gap above phone: 6px, continuous corner radius: 9px
+ * - width capped to the single hovered phone's width (never spanning both phones)
+ * - 12px traffic lights at x=10 with 8px spacing (#ff5e57, #ffbd2e, #29c740)
+ * - centered 13px secondary-label title ("Pixel 10 Pro" or "iPhone")
+ * - native dark hudWindow frosted bar, hasShadow = false
  */
-export const Backdrop: React.FC<{ glow?: number }> = () => (
-  <AbsoluteFill style={{ background: c.bg, overflow: 'hidden' }} />
+export const MirrorTitleBar: React.FC<{
+  width: number
+  left?: number
+  title: string
+  opacity?: number
+  yOffset?: number
+}> = ({ width, left = 0, title, opacity = 1, yOffset = 0 }) => (
+  <div
+    style={{
+      position: 'absolute',
+      top: -34, // titleBarHeight (28) + barGap (6)
+      left,
+      width,
+      height: 28,
+      borderRadius: 9,
+      background: 'rgba(42, 42, 46, 0.88)',
+      backdropFilter: 'blur(20px)',
+      WebkitBackdropFilter: 'blur(20px)',
+      border: '1px solid rgba(255,255,255,0.14)',
+      boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.10)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      opacity,
+      transform: `translateY(${yOffset}px)`,
+      boxSizing: 'border-box',
+    }}
+  >
+    <div style={{ position: 'absolute', left: 10, top: 7, display: 'flex', gap: 8 }}>
+      <span style={{ width: 12, height: 12, borderRadius: 6, background: '#ff5e57' }} />
+      <span style={{ width: 12, height: 12, borderRadius: 6, background: '#ffbd2e' }} />
+      <span style={{ width: 12, height: 12, borderRadius: 6, background: '#29c740' }} />
+    </div>
+    <span
+      style={{
+        fontFamily: sans,
+        fontSize: 13,
+        fontWeight: 600,
+        color: 'rgba(255, 255, 255, 0.78)',
+        padding: '0 70px',
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        letterSpacing: '-0.005em',
+      }}
+    >
+      {title}
+    </span>
+  </div>
 )
 
-/** Word-by-word editorial headline with optional per-word accent color. */
+/** Crisp macOS arrow cursor for showing which phone is hovered when demonstrating the real title bar. */
+export const MacCursor: React.FC<{ x: number; y: number; opacity?: number }> = ({ x, y, opacity = 1 }) => (
+  <svg
+    width={24}
+    height={24}
+    viewBox="0 0 24 24"
+    style={{
+      position: 'absolute',
+      left: x,
+      top: y,
+      opacity,
+      pointerEvents: 'none',
+      filter: 'drop-shadow(0 2px 3px rgba(0,0,0,0.45))',
+      zIndex: 30,
+    }}
+  >
+    <path
+      d="M5 3.2L5 18.6L8.9 14.9L11.7 20.6L14.2 19.4L11.4 13.7L16.8 13.7L5 3.2Z"
+      fill="#111113"
+      stroke="#ffffff"
+      strokeWidth={1.6}
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+/** Word-by-word editorial headline with website mint->green->cyan gradient support. */
 export const Words: React.FC<{
   text: string
   size?: number
@@ -93,6 +344,7 @@ export const Words: React.FC<{
   stagger?: number
   tracking?: number
   accent?: Record<string, string>
+  gradient?: boolean
   lineHeight?: number
 }> = ({
   text,
@@ -104,6 +356,7 @@ export const Words: React.FC<{
   stagger = 2,
   tracking = -0.03,
   accent = {},
+  gradient = false,
   lineHeight = 1.08,
 }) => {
   const f = useCurrentFrame()
@@ -122,19 +375,24 @@ export const Words: React.FC<{
         flexWrap: 'wrap',
         justifyContent: align === 'center' ? 'center' : 'flex-start',
         columnGap: '0.26em',
-        rowGap: '0.06em',
+        rowGap: '0.04em',
       }}
     >
       {words.map((word, i) => {
         const clean = word.replace(/[.,!?]/g, '')
         const p = spring({ frame: f - (at + i * stagger), fps, config: { damping: 24, mass: 0.75, stiffness: 160 } })
         const col = accent[clean] ?? accent[clean.toLowerCase()] ?? color
+        const useGrad = gradient && !(clean in accent) && !(clean.toLowerCase() in accent)
         return (
           <span
             key={i}
             style={{
               display: 'inline-block',
-              color: col,
+              paddingBottom: '0.06em',
+              color: useGrad ? 'transparent' : col,
+              backgroundImage: useGrad ? c.headingGradient : undefined,
+              WebkitBackgroundClip: useGrad ? 'text' : undefined,
+              backgroundClip: useGrad ? 'text' : undefined,
               opacity: Math.min(1, p * 1.4),
               transform: `translateY(${(1 - p) * 18}px)`,
             }}
@@ -147,14 +405,16 @@ export const Words: React.FC<{
   )
 }
 
-/** Subtle light sweep across the Twin wordmark. */
+/** Website mint->green->cyan gradient wordmark with a crisp light glint sweep (matches ovitrif.com/apps/twin/ h1 span). */
 export const Glint: React.FC<{ children: React.ReactNode; a?: number; b?: number }> = ({ children, a = 18, b = 64 }) => {
   const f = useCurrentFrame()
-  const pos = interpolate(f, [a, b], [-30, 140], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+  const pos = interpolate(f, [a, b], [-35, 145], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
   return (
     <span
       style={{
-        backgroundImage: `linear-gradient(108deg, ${c.text} ${pos - 22}%, #ffffff ${pos}%, ${c.text} ${pos + 22}%)`,
+        display: 'inline-block',
+        paddingBottom: '0.04em',
+        backgroundImage: `linear-gradient(105deg, transparent ${pos - 16}%, rgba(255,255,255,0.88) ${pos}%, transparent ${pos + 16}%), ${c.headingGradient}`,
         WebkitBackgroundClip: 'text',
         backgroundClip: 'text',
         color: 'transparent',
@@ -174,8 +434,11 @@ export const Lights: React.FC<{ cy?: number }> = ({ cy = 20 }) => (
   </div>
 )
 
-/** Authentic macOS top menu bar with Twin's Cast icon highlighted in the tray. */
-export const MacMenuBar: React.FC<{ highlightTray?: boolean }> = ({ highlightTray = true }) => (
+/**
+ * Authentic macOS menu bar strip matching ovitrif.com/apps/twin/:
+ * fades softly from the left, with Twin's tray icon positioned at exact `trayX` directly above the popover beak.
+ */
+export const MacMenuBar: React.FC<{ highlightTray?: boolean; trayX?: number }> = ({ highlightTray = true, trayX }) => (
   <div
     style={{
       position: 'absolute',
@@ -187,36 +450,52 @@ export const MacMenuBar: React.FC<{ highlightTray?: boolean }> = ({ highlightTra
       borderBottom: '1px solid rgba(255,255,255,0.09)',
       display: 'flex',
       alignItems: 'center',
-      justifyContent: 'space-between',
-      padding: '0 22px',
       fontFamily: sans,
-      fontSize: 14,
+      fontSize: 13.5,
       color: 'rgba(242,243,245,0.86)',
       zIndex: 40,
     }}
   >
-    <div style={{ display: 'flex', alignItems: 'center', gap: 22 }}>
-      <span style={{ fontWeight: 700, color: c.text }}>Twin</span>
-      <span style={{ color: c.muted }}>Devices</span>
-      <span style={{ color: c.muted }}>Capture</span>
-      <span style={{ color: c.muted }}>Window</span>
-    </div>
-    <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
+    {/* Twin tray icon placed directly over the popover beak when trayX is given */}
+    <div
+      style={{
+        position: 'absolute',
+        left: trayX !== undefined ? trayX - 18 : undefined,
+        right: trayX === undefined ? 112 : undefined,
+        top: 5,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 16,
+      }}
+    >
       <div
         style={{
           display: 'grid',
           placeItems: 'center',
-          width: 34,
-          height: 24,
+          width: 36,
+          height: 25,
           borderRadius: 6,
-          background: highlightTray ? 'rgba(255,255,255,0.14)' : 'transparent',
-          border: highlightTray ? '1px solid rgba(255,255,255,0.18)' : 'none',
+          background: highlightTray ? 'rgba(255,255,255,0.18)' : 'transparent',
+          border: highlightTray ? '1px solid rgba(255,255,255,0.16)' : 'none',
         }}
       >
         <Logo size={17} plate={false} />
       </div>
-      <span style={{ fontFamily: sans, fontSize: 13.5, fontWeight: 500, color: 'rgba(242,243,245,0.82)' }}>Thu 18:04</span>
+      {trayX !== undefined && (
+        <>
+          {/* Subtle macOS status icons to the right of Twin, just like a real menu bar */}
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(242,243,245,0.78)" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+            <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+            <circle cx="12" cy="19.5" r="1" fill="rgba(242,243,245,0.78)" />
+          </svg>
+          <span style={{ fontWeight: 500, color: 'rgba(242,243,245,0.82)', whiteSpace: 'nowrap' }}>Thu 18:04</span>
+        </>
+      )}
     </div>
+    {trayX === undefined && (
+      <span style={{ position: 'absolute', right: 22, fontWeight: 500, color: 'rgba(242,243,245,0.82)' }}>Thu 18:04</span>
+    )}
   </div>
 )
 

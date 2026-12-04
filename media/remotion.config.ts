@@ -14,23 +14,23 @@ const shell = fs.existsSync(playwright)
   : undefined
 
 Config.setBrowserExecutable(process.env.REMOTION_CHROME ?? shell ?? null)
-Config.setScale(1.5) // 2880x1620 Retina QHD+ — preserves 2x Retina footage sharpness cleanly
+Config.setScale(4 / 3) // 2560x1440 QHD — crisp Retina playback under Cloudflare's 25 MiB asset limit
 Config.setVideoImageFormat('png')
 Config.setCodec('h264')
 Config.setPixelFormat('yuv420p')
 Config.setColorSpace('bt709')
-Config.setCrf(10)
+Config.setCrf(16)
 Config.setX264Preset('slow')
 Config.setConcurrency(8)
 
-// Bias x264 toward dark-surface precision (no-dct-decimate=1 prevents dark-grey gradient flattening).
+// Bias x264 toward clean dark-surface gradients while keeping file size web-friendly.
 Config.overrideFfmpegCommand(({ type, args }) => {
   if (type !== 'stitcher') return args
   const outIdx = args.length - 1
   return [
     ...args.slice(0, outIdx),
     '-x264-params',
-    'aq-mode=3:aq-strength=1.1:deblock=-1,-1:no-dct-decimate=1',
+    'aq-mode=3:aq-strength=0.95:deblock=-1,-1',
     '-movflags',
     '+faststart',
     args[outIdx],

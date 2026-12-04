@@ -1,6 +1,24 @@
 import React from 'react'
 import { AbsoluteFill, Img, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion'
-import { AppWindow, Backdrop, Clip, Glint, Kbd, Lights, Logo, MacMenuBar, TouchDot, Typed, Words, ease, fade } from './kit'
+import {
+  AppWindow,
+  Backdrop,
+  type BarVariant,
+  type BgVariant,
+  Clip,
+  Glint,
+  Kbd,
+  Lights,
+  Logo,
+  MacCursor,
+  MacMenuBar,
+  MirrorTitleBar,
+  TouchDot,
+  Typed,
+  Words,
+  ease,
+  fade,
+} from './kit'
 import { type Cue, type Hit, Music, Sfx, Voice, checkCues } from './sound'
 import { c, mono, sans } from './theme'
 import timing from './timing.json'
@@ -27,15 +45,30 @@ const AT = {
 
 export const LAUNCH_FRAMES = AT.outro + OUTRO
 
-/** Scene 1: Live side-by-side Android + iPhone hook with floating title bar and touch ripples. */
-const HookScene: React.FC = () => {
+/** Scene 1: Live side-by-side Android + iPhone hook with Twin's real per-phone floating title bar. */
+const HookScene: React.FC<{ barVariant: BarVariant }> = ({ barVariant }) => {
   const f = useCurrentFrame()
   const { fps } = useVideoConfig()
   const phonesIn = spring({ frame: f + 6, fps, config: { damping: 22, mass: 0.9 } })
   const out = fade(f, HOOK - 14, HOOK)
-  const barVis = fade(f, 70, 86) * (1 - fade(f, 162, 178))
-  const driftX = interpolate(f, [74, 154], [0, 14], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
-  const driftY = interpolate(f, [74, 154], [0, -8], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+  const barVis = fade(f, 58, 70) * (1 - fade(f, 168, 182))
+
+  // Smooth single-bar glide at a rock-solid fixed top=-34 baseline (zero phone drift/jump between states).
+  const isSwitch = barVariant === 'hover-switch'
+  const slideT = isSwitch
+    ? interpolate(f, [110, 126], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+    : 0
+  const barLeft = interpolate(slideT, [0, 1], [0, 336]) // 318 (Android width) + 18 (gap) = 336
+  const barWidth = interpolate(slideT, [0, 1], [318, 327])
+  const barTitle = slideT < 0.5 ? 'Pixel 10 Pro' : 'iPhone'
+
+  const cursorX = isSwitch
+    ? interpolate(f, [52, 68, 108, 126], [80, 175, 175, 495], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+    : interpolate(f, [52, 68], [80, 175], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+  const cursorY = isSwitch
+    ? interpolate(f, [52, 68, 108, 126], [300, 190, 190, 210], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+    : interpolate(f, [52, 68], [300, 190], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+  const cursorVis = fade(f, 50, 62) * (1 - fade(f, 168, 180))
 
   return (
     <AbsoluteFill
@@ -72,7 +105,7 @@ const HookScene: React.FC = () => {
           stagger={2}
           tracking={-0.038}
           lineHeight={1.04}
-          accent={{ Android: c.green, iPhone: c.cyan }}
+          gradient
         />
 
         <div
@@ -92,10 +125,11 @@ const HookScene: React.FC = () => {
         <div
           style={{
             display: 'flex',
+            flexWrap: 'wrap',
             gap: 28,
             marginTop: 10,
             paddingTop: 22,
-            borderTop: '1px solid rgba(255,255,255,0.09)',
+            borderTop: `1px solid ${c.line}`,
             fontFamily: sans,
             fontSize: 19,
             fontWeight: 500,
@@ -103,80 +137,68 @@ const HookScene: React.FC = () => {
             opacity: fade(f, 26, 40),
           }}
         >
-          <span style={{ color: c.green }}>Apple silicon</span>
+          <span style={{ color: c.green }}>iOS and Android</span>
           <span style={{ color: c.cyan }}>USB and Wi-Fi</span>
-          <span>Open source</span>
+          <span>60+ FPS</span>
+          <span>Open Source</span>
         </div>
       </div>
 
-      {/* Live side-by-side phones floating cleanly on the right */}
+      {/* Live side-by-side phones anchored cleanly on the right (zero drift/jump) */}
       <div
         style={{
           position: 'absolute',
           right: 120,
           top: 174,
           opacity: Math.min(1, phonesIn * 1.35),
-          transform: `translate(${driftX}px, ${(1 - phonesIn) * 28 + driftY}px) scale(${0.96 + phonesIn * 0.04})`,
+          transform: `translateY(${(1 - phonesIn) * 28}px) scale(${0.96 + phonesIn * 0.04})`,
         }}
       >
-        {/* Subtle Twin title bar appearing when holding ⌘ */}
-        <div
-          style={{
-            position: 'absolute',
-            top: -46,
-            left: '50%',
-            transform: `translateX(-50%) translateY(${(1 - barVis) * 8}px)`,
-            opacity: barVis,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 14,
-            padding: '7px 16px',
-            borderRadius: 999,
-            background: c.bar,
-            border: '1px solid rgba(255,255,255,0.12)',
-            fontFamily: sans,
-            fontSize: 14,
-            fontWeight: 500,
-            color: c.text,
-            whiteSpace: 'nowrap',
-          }}
-        >
-          <span style={{ display: 'flex', gap: 6 }}>
-            <span style={{ width: 9, height: 9, borderRadius: 5, background: '#ff5f57' }} />
-            <span style={{ width: 9, height: 9, borderRadius: 5, background: '#febc2e' }} />
-            <span style={{ width: 9, height: 9, borderRadius: 5, background: '#28c840' }} />
-          </span>
-          <span>Pixel 10 Pro and iPhone</span>
-          <span style={{ color: c.dim, fontFamily: mono, fontSize: 12 }}>⌘ drag</span>
-        </div>
+        <div style={{ display: 'flex', gap: 18, alignItems: 'center', position: 'relative' }}>
+          {/* Single real 28px MirrorTitleBar gliding smoothly from Android to iPhone at exact top=-34 */}
+          <MirrorTitleBar
+            left={barLeft}
+            width={barWidth}
+            title={barTitle}
+            opacity={barVis}
+            yOffset={(1 - barVis) * 6}
+          />
 
-        <div style={{ display: 'flex', gap: 18, alignItems: 'center' }}>
-          <div
-            style={{
-              position: 'relative',
-              width: 318,
-              height: 710,
-              borderRadius: 42,
-              overflow: 'hidden',
-              boxShadow: '0 0 0 1px rgba(255,255,255,0.15)',
-            }}
-          >
-            <Img src={staticFile('assets/hero-android.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-            <TouchDot x={165} y={480} at={38} />
+          {/* Android phone */}
+          <div style={{ position: 'relative', width: 318, height: 710 }}>
+            <div
+              style={{
+                position: 'relative',
+                width: 318,
+                height: 710,
+                borderRadius: 42,
+                overflow: 'hidden',
+                boxShadow: '0 0 0 1px rgba(255,255,255,0.15)',
+              }}
+            >
+              <Img src={staticFile('assets/hero-android.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              <TouchDot x={165} y={480} at={38} />
+            </div>
           </div>
-          <div
-            style={{
-              position: 'relative',
-              width: 327,
-              height: 710,
-              borderRadius: 44,
-              overflow: 'hidden',
-              boxShadow: '0 0 0 1px rgba(255,255,255,0.15)',
-            }}
-          >
-            <Img src={staticFile('assets/hero-iphone.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-            <TouchDot x={170} y={420} at={54} />
+
+          {/* iPhone */}
+          <div style={{ position: 'relative', width: 327, height: 710 }}>
+            <div
+              style={{
+                position: 'relative',
+                width: 327,
+                height: 710,
+                borderRadius: 44,
+                overflow: 'hidden',
+                boxShadow: '0 0 0 1px rgba(255,255,255,0.15)',
+              }}
+            >
+              <Img src={staticFile('assets/hero-iphone.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              <TouchDot x={170} y={420} at={54} />
+            </div>
           </div>
+
+          <MacCursor x={cursorX} y={cursorY} opacity={cursorVis} />
         </div>
       </div>
     </AbsoluteFill>
@@ -268,14 +290,16 @@ const MenuBarScene: React.FC = () => {
   const winIn = spring({ frame: f - 16, fps, config: { damping: 24, mass: 0.9 } })
   const out = fade(f, MENUBAR - 12, MENUBAR)
 
-  const popW = 420
-  const popH = 612
-  const winW = 704
-  const winH = 491
+  const popW = 488
+  const popH = 711
+  const popLeft = 632
+  const winW = 660
+  const winH = 460
 
   return (
     <AbsoluteFill style={{ opacity: 1 - out }}>
-      <MacMenuBar />
+      {/* Twin tray icon aligns directly above the popover beak */}
+      <MacMenuBar trayX={popLeft + popW / 2} />
 
       <div
         style={{
@@ -297,7 +321,7 @@ const MenuBarScene: React.FC = () => {
           at={4}
           stagger={2}
           tracking={-0.035}
-          accent={{ menu: c.green, bar: c.cyan }}
+          gradient
         />
         <div
           style={{
@@ -321,14 +345,14 @@ const MenuBarScene: React.FC = () => {
         </div>
       </div>
 
-      {/* Real Twin popover at TRUE 1:1 native macOS scale (420x612) */}
+      {/* Real Twin popover hanging directly under the menu bar Twin icon */}
       <div
         style={{
           position: 'absolute',
-          left: 632,
-          top: 124,
+          left: popLeft,
+          top: 38,
           opacity: Math.min(1, popIn * 1.4),
-          transform: `translateY(${(1 - popIn) * 20}px)`,
+          transform: `translateY(${(1 - popIn) * 16}px)`,
         }}
       >
         <AppWindow width={popW} height={popH} radius={18} border={false}>
@@ -336,12 +360,12 @@ const MenuBarScene: React.FC = () => {
         </AppWindow>
       </div>
 
-      {/* Real Twin detached window (860x600 scaled cleanly to 704x491) */}
+      {/* Real Twin detached window */}
       <div
         style={{
           position: 'absolute',
-          left: 1106,
-          top: 186,
+          left: 1166,
+          top: 214,
           width: winW,
           display: 'flex',
           flexDirection: 'column',
@@ -405,7 +429,7 @@ const PairScene: React.FC = () => {
           at={4}
           stagger={2}
           tracking={-0.035}
-          accent={{ Android: c.green, 'Wi-Fi': c.cyan }}
+          gradient
         />
 
         <div
@@ -491,7 +515,7 @@ const CaptureScene: React.FC = () => {
           at={4}
           stagger={2}
           tracking={-0.035}
-          accent={{ record: c.green, trim: c.cyan }}
+          gradient
         />
 
         <div
@@ -532,9 +556,9 @@ const CaptureScene: React.FC = () => {
             <div
               key={idx}
               style={{
-                borderLeft: `3px solid ${item.active ? item.color : 'rgba(255,255,255,0.12)'}`,
+                borderLeft: `3px solid ${item.active ? item.color : 'rgba(255,255,255,0.16)'}`,
                 paddingLeft: 18,
-                opacity: item.active ? 1 : 0.48,
+                opacity: item.active ? 1 : 0.62,
               }}
             >
               <div style={{ fontFamily: sans, fontSize: 21, fontWeight: 600, color: c.text }}>{item.title}</div>
@@ -596,7 +620,7 @@ const CliScene: React.FC = () => {
           size={58}
           weight={700}
           align="center"
-          accent={{ CLI: c.green, agents: c.cyan }}
+          gradient
           stagger={2}
           at={2}
           tracking={-0.035}
@@ -714,43 +738,66 @@ const CliScene: React.FC = () => {
   )
 }
 
-/** Scene 7: Clean, confident outro (zero middots!). */
+/** Scene 7: Clean, confident outro with scannable repo QR code and repository URL underneath. */
 const OutroScene: React.FC = () => {
   const f = useCurrentFrame()
   const { fps } = useVideoConfig()
   const s = spring({ frame: f, fps, config: { damping: 24, mass: 0.85 } })
+  const qrIn = spring({ frame: f - 14, fps, config: { damping: 24, mass: 0.9 } })
   return (
-    <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 28 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 32, opacity: s, transform: `translateY(${(1 - s) * 16}px)` }}>
-        <Logo size={116} draw={interpolate(f, [0, 30], [0, 1], { extrapolateRight: 'clamp' })} glow={26} />
-        <div style={{ fontFamily: sans, fontWeight: 800, fontSize: 118, letterSpacing: '-0.045em', lineHeight: 1 }}>
+    <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 24 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 30, opacity: s, transform: `translateY(${(1 - s) * 16}px)` }}>
+        <Logo size={104} draw={interpolate(f, [0, 30], [0, 1], { extrapolateRight: 'clamp' })} glow={24} />
+        <div style={{ fontFamily: sans, fontWeight: 800, fontSize: 108, letterSpacing: '-0.045em', lineHeight: 1 }}>
           <Glint a={16} b={62}>Twin</Glint>
         </div>
       </div>
 
       <Words
         text="Android and iPhone, driven from your Mac."
-        size={38}
+        size={36}
         weight={500}
-        color={c.text}
+        color={c.muted}
         align="center"
-        at={14}
+        at={10}
         stagger={2}
         tracking={-0.018}
         accent={{ Android: c.green, iPhone: c.cyan }}
       />
 
+      {/* Scannable repository QR code with repo URL directly underneath */}
       <div
         style={{
-          fontFamily: mono,
-          fontSize: 28,
-          color: c.text,
-          marginTop: 12,
-          opacity: fade(f, 26, 40),
-          transform: `translateY(${(1 - fade(f, 26, 40)) * 10}px)`,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: 18,
+          marginTop: 18,
+          opacity: Math.min(1, qrIn * 1.4),
+          transform: `translateY(${(1 - qrIn) * 18}px) scale(${0.96 + qrIn * 0.04})`,
         }}
       >
-        ovitrif.com/apps/twin
+        <div
+          style={{
+            padding: 14,
+            borderRadius: 22,
+            background: '#ffffff',
+            boxShadow: '0 0 0 1px rgba(255,255,255,0.2)',
+          }}
+        >
+          <Img src={staticFile('assets/repo-qr.svg')} style={{ width: 176, height: 176, display: 'block', borderRadius: 8 }} />
+        </div>
+        <div
+          style={{
+            fontFamily: mono,
+            fontSize: 28,
+            fontWeight: 600,
+            color: c.text,
+            letterSpacing: '-0.01em',
+          }}
+        >
+          github.com/ovitrif/twin
+        </div>
       </div>
 
       <div
@@ -758,13 +805,13 @@ const OutroScene: React.FC = () => {
           display: 'flex',
           gap: 32,
           fontFamily: sans,
-          fontSize: 20,
+          fontSize: 19,
           color: c.dim,
           marginTop: 6,
-          opacity: fade(f, 36, 50),
+          opacity: fade(f, 32, 46),
         }}
       >
-        <span>github.com/ovitrif/twin</span>
+        <span>ovitrif.com/apps/twin</span>
         <span>Apple silicon</span>
         <span>macOS</span>
         <span>CLI</span>
@@ -801,11 +848,16 @@ const HITS: Hit[] = [
   { name: 'shimmer', at: AT.outro + 8, volume: 0.34 },
 ]
 
-export const Launch: React.FC = () => (
+export type LaunchProps = {
+  bgVariant?: BgVariant
+  barVariant?: BarVariant
+}
+
+export const Launch: React.FC<LaunchProps> = ({ bgVariant = 'website', barVariant = 'hover-switch' }) => (
   <AbsoluteFill style={{ background: c.bg }}>
-    <Backdrop glow={0.95} />
+    <Backdrop glow={0.95} variant={bgVariant} />
     <Sequence from={AT.hook} durationInFrames={HOOK}>
-      <HookScene />
+      <HookScene barVariant={barVariant} />
     </Sequence>
     <Sequence from={AT.brand} durationInFrames={BRAND}>
       <BrandScene />
