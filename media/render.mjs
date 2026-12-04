@@ -4,16 +4,18 @@ import path from 'node:path'
 
 const [, , comp, outArg, ...extra] = process.argv
 if (!comp || !outArg) {
-  console.error('Usage: node render.mjs <CompositionId> <out.mp4> [--av1 <out-av1.mp4>] [--frames=a-b]')
+  console.error('Usage: node render.mjs <CompositionId> <out.mp4> [--av1 <out-av1.mp4>] [--share <out-share.mp4>] [--frames=a-b]')
   process.exit(1)
 }
 
-const av1Idx = extra.indexOf('--av1')
 let av1Out = null
+let shareOut = null
 const remotionArgs = []
 for (let i = 0; i < extra.length; i++) {
-  if (i === av1Idx) {
+  if (extra[i] === '--av1') {
     av1Out = extra[++i]
+  } else if (extra[i] === '--share') {
+    shareOut = extra[++i]
   } else {
     remotionArgs.push(extra[i])
   }
@@ -73,6 +75,36 @@ try {
       '-c:a', 'copy',
       '-movflags', '+faststart',
       av1Path,
+    ])
+  }
+
+  if (shareOut) {
+    const sharePath = path.resolve(shareOut)
+    fs.mkdirSync(path.dirname(sharePath), { recursive: true })
+    console.log(`\n[bonus] Encoding 1080p 8-bit H.264 share cut -> ${sharePath}...`)
+    run('ffmpeg', [
+      '-y',
+      '-loglevel', 'warning',
+      '-stats',
+      '-i', master,
+      '-vf', 'scale=1920:1080:flags=lanczos+accurate_rnd+full_chroma_int,noise=alls=1:allf=t,format=yuv420p',
+      '-c:v', 'libx264',
+      '-preset', 'slow',
+      '-crf', '17',
+      '-profile:v', 'high',
+      '-level:v', '4.2',
+      '-g', '60',
+      '-x264-params', 'aq-mode=3:aq-strength=1.0:deblock=-1,-1',
+      '-colorspace', 'bt709',
+      '-color_primaries', 'bt709',
+      '-color_trc', 'bt709',
+      '-color_range', 'tv',
+      '-c:a', 'aac',
+      '-b:a', '192k',
+      '-ar', '48000',
+      '-ac', '2',
+      '-movflags', '+faststart',
+      sharePath,
     ])
   }
 } finally {
