@@ -127,13 +127,22 @@ async function main() {
         cur.style.opacity = '1'
         cur.style.zIndex = '60'
       }
-      // Strip wide blurry dark drop shadows so transparent video silhouettes have zero muddy shadow halos.
+      // Strip ALL backgrounds, shaders, and wide blurry shadows so 04-capture.webm has true alpha=0 transparency.
       const style = document.createElement('style')
       style.textContent = `
+        html, body, main, section, #capture, #capture-demo, .cap-host, .cap-stage, .cap-phones {
+          background: transparent !important;
+          background-image: none !important;
+          box-shadow: none !important;
+        }
+        #shader, body::before, body::after, main::before, main::after, section::before, section::after {
+          display: none !important;
+        }
         #capture-demo .cap-bar { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1) !important; }
         #capture-demo .cap-pop,
         #capture-demo .cap-toast,
-        #capture-demo .cap-phone { box-shadow: none !important; filter: none !important; }
+        #capture-demo .cap-phone,
+        #capture-demo .cap-phone img { box-shadow: none !important; filter: none !important; }
       `
       document.head.appendChild(style)
       window.scrollTo(0, 0)
@@ -146,19 +155,93 @@ async function main() {
     })
     await sleep(300)
 
-    // Measure tight alpha bounds around phones + ring + bar + toast (668x856 CSS -> 1336x1712 @2x)
+    // Temporarily open a recording + toast + expanded Trim panel to measure full unclipped bounds.
+    await page.locator('#capture-demo [data-cap="rec"]').click()
+    await sleep(350)
+    await page.locator('#capture-demo [data-cap="stop"]').click()
+    await sleep(350)
+    await page.locator('#capture-demo [data-toast-act="trim"]').click()
+    await sleep(350)
+
     const clip = await page.evaluate(() => {
       const stage = document.querySelector('#capture-demo .cap-stage')
       const ring = stage.querySelector('.cap-ring').getBoundingClientRect()
       const bar = stage.querySelector('.cap-bar').getBoundingClientRect()
       const toast = stage.querySelector('.cap-toast').getBoundingClientRect()
-      const left = Math.floor(Math.min(ring.left, bar.left) - 10)
+      const left = Math.floor(Math.min(ring.left, bar.left, toast.left) - 10)
       const right = Math.ceil(Math.max(ring.right, bar.right, toast.right) + 10)
       const top = Math.floor(ring.top - 10)
-      const bottom = Math.ceil(Math.max(bar.bottom, toast.bottom) + 12)
+      const bottom = Math.ceil(Math.max(bar.bottom, toast.bottom) + 18)
       return { x: left, y: top, width: right - left, height: bottom - top, scale: 2 }
     })
-    console.log('Capture clip (CSS px, 2x Retina alpha output):', clip)
+    console.log('Capture clip with expanded Trim headroom (CSS px, 2x Retina alpha):', clip)
+
+    // Reset #capture-demo cleanly by reloading the page so state starts fresh with zero open toast/captures.
+    await page.reload({ waitUntil: 'networkidle' })
+    await page.evaluate(() => document.fonts.ready)
+    await page.evaluate(() => {
+      const demo = document.querySelector('#capture-demo')
+      demo.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+      document.documentElement.style.background = 'transparent'
+      document.body.style.background = 'transparent'
+      document.body.style.margin = '0'
+      document.body.style.padding = '0'
+      document.body.style.overflow = 'hidden'
+      let node = demo
+      while (node && node !== document.body) {
+        const parent = node.parentElement
+        if (parent) {
+          for (const ch of Array.from(parent.children)) {
+            if (ch !== node) ch.style.display = 'none'
+          }
+          parent.style.margin = '0'
+          parent.style.padding = '0'
+          parent.style.width = '100%'
+          parent.style.maxWidth = 'none'
+        }
+        node = parent
+      }
+      const sec = demo.closest('section')
+      if (sec) {
+        sec.style.display = 'flex'
+        sec.style.justifyContent = 'center'
+        sec.style.alignItems = 'flex-start'
+        sec.style.padding = '28px 0 0'
+      }
+      demo.classList.add('in')
+      demo.style.opacity = '1'
+      demo.style.transform = 'none'
+      demo.style.transition = 'none'
+      const cur = demo.querySelector('.cursor')
+      if (cur) {
+        cur.style.transition = 'transform 0.68s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease'
+        cur.style.opacity = '1'
+        cur.style.zIndex = '60'
+      }
+      const style = document.createElement('style')
+      style.textContent = `
+        html, body, main, section, #capture, #capture-demo, .cap-host, .cap-stage, .cap-phones {
+          background: transparent !important;
+          background-image: none !important;
+          box-shadow: none !important;
+        }
+        #shader, body::before, body::after, main::before, main::after, section::before, section::after {
+          display: none !important;
+        }
+        #capture-demo .cap-bar { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1) !important; }
+        #capture-demo .cap-pop,
+        #capture-demo .cap-toast,
+        #capture-demo .cap-phone,
+        #capture-demo .cap-phone img { box-shadow: none !important; filter: none !important; }
+      `
+      document.head.appendChild(style)
+      window.scrollTo(0, 0)
+    })
+    await page.evaluate(async () => {
+      const imgs = Array.from(document.querySelectorAll('#capture-demo img'))
+      await Promise.all(imgs.map((img) => img.decode().catch(() => {})))
+    })
+    await sleep(300)
 
     // Helper to glide the glass cursor to an element's center (or offset) and click it
     const moveCursor = async (selector, dx = 0, dy = 0, ms = 360) => {
@@ -243,57 +326,69 @@ async function main() {
         }
       })()
 
-      // --- Choreography (~22 seconds total) ---
-      await sleep(900)
-      await clickEl('[data-cap="target-android"]')
-      await sleep(850)
-      await clickEl('[data-cap="target-iphone"]')
-      await sleep(850)
-      await clickEl('[data-cap="target-both"]')
-      await sleep(900)
+      // Slow choreography by 2x during PNG frame capture and re-time back by 2x in ffmpeg for buttery smooth 30 fps!
+      const SLOW = 2.0
+      const moveSlow = (sel, dx = 0, dy = 0) => moveCursor(sel, dx, dy, Math.round(340 * SLOW))
+      const clickSlow = async (sel, dx = 0, dy = 0) => {
+        await moveSlow(sel, dx, dy)
+        const box = await page.locator(`#capture-demo ${sel}`).boundingBox()
+        if (!box) throw new Error(`Missing ${sel}`)
+        await page.mouse.click(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy)
+      }
+      const wait = (ms) => sleep(Math.round(ms * SLOW))
 
-      await clickEl('[data-cap="shot"]')
-      await sleep(1900)
+      // --- Choreography (~22 seconds final duration after 2x speed-up) ---
+      await wait(700)
+      await clickSlow('[data-cap="target-android"]')
+      await wait(700)
+      await clickSlow('[data-cap="target-iphone"]')
+      await wait(700)
+      await clickSlow('[data-cap="target-both"]')
+      await wait(750)
 
-      await clickEl('[data-cap="rec"]')
-      await sleep(600)
-      await clickEl('[data-phone="android"]', -10, 40)
-      await sleep(700)
-      await clickEl('[data-phone="iphone"]', 18, -30)
-      await sleep(700)
-      await clickEl('[data-phone="iphone"]', -24, 95)
-      await sleep(650)
-      await clickEl('[data-phone="android"]', 22, -45)
-      await sleep(550)
+      await clickSlow('[data-cap="shot"]')
+      await wait(1600)
 
-      await clickEl('[data-cap="stop"]')
-      await sleep(1500)
+      await clickSlow('[data-cap="rec"]')
+      await wait(550)
+      await clickSlow('[data-phone="android"]', -10, 40)
+      await wait(650)
+      await clickSlow('[data-phone="iphone"]', 18, -30)
+      await wait(650)
+      await clickSlow('[data-phone="iphone"]', -24, 95)
+      await wait(600)
+      await clickSlow('[data-phone="android"]', 22, -45)
+      await wait(500)
 
-      await clickEl('[data-toast-act="trim"]')
-      await sleep(1500)
-      await clickEl('[data-toast-act="trim-save"]')
-      await sleep(1100)
+      await clickSlow('[data-cap="stop"]')
+      await wait(1300)
 
-      await clickEl('[data-cap="captures"]')
-      await sleep(2300)
+      await clickSlow('[data-toast-act="trim"]')
+      await wait(1500)
+      await clickSlow('[data-toast-act="trim-save"]')
+      await wait(1000)
 
-      await clickEl('[data-cap="settings"]')
-      await sleep(2500)
+      await clickSlow('[data-cap="captures"]')
+      await wait(2000)
 
-      await clickEl('[data-cap="settings"]')
+      await clickSlow('[data-cap="settings"]')
+      await wait(2200)
+
+      await clickSlow('[data-cap="settings"]')
       await hideCursor()
-      await sleep(700)
+      await wait(600)
 
       recording = false
       await captureLoop
-      console.log(`Captured ${frames.length} RGBA PNG frames over ${frames.at(-1).ts.toFixed(2)}s`)
+      console.log(`Captured ${frames.length} RGBA PNG frames over ${frames.at(-1).ts.toFixed(2)}s (2x slowed)`)
 
       const listPath = path.join(tmpDir, 'frames.txt')
       const lines = []
       for (let i = 0; i < frames.length; i++) {
-        const dur = i + 1 < frames.length ? Math.max(0.015, frames[i + 1].ts - frames[i].ts) : 0.033
+        const rawDur = i + 1 < frames.length ? Math.max(0.015, frames[i + 1].ts - frames[i].ts) : 0.033
+        const dur = rawDur / SLOW
         lines.push(`file '${frames[i].file}'`)
-        lines.push(`duration ${dur.toFixed(4)}`)
+        lines.push(`duration ${dur.toFixed(5)}`)
       }
       lines.push(`file '${frames.at(-1).file}'`)
       fs.writeFileSync(listPath, lines.join('\n') + '\n')
@@ -310,7 +405,8 @@ async function main() {
           '-i',
           listPath,
           '-vf',
-          'fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709,format=yuva420p',
+          // Clamp any stray residual low alpha (<=12) strictly to 0 so there is NEVER a faint rectangular matte!
+          "fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709,format=rgba,lut=a='if(lte(val,12),0,val)',format=yuva420p",
           '-c:v',
           'libvpx-vp9',
           '-pix_fmt',

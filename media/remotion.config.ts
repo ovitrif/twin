@@ -14,25 +14,12 @@ const shell = fs.existsSync(playwright)
   : undefined
 
 Config.setBrowserExecutable(process.env.REMOTION_CHROME ?? shell ?? null)
-Config.setScale(4 / 3) // 2560x1440 QHD — crisp Retina playback under Cloudflare's 25 MiB asset limit
 Config.setVideoImageFormat('png')
+// Render at true 4K UHD (3840x2160) lossless 4:4:4 intermediate; render.mjs encodes final 10-bit HEVC/AV1 with system ffmpeg.
+Config.setScale(2)
 Config.setCodec('h264')
-Config.setPixelFormat('yuv420p')
+Config.setPixelFormat('yuv444p')
 Config.setColorSpace('bt709')
-Config.setCrf(16)
-Config.setX264Preset('slow')
+Config.setCrf(1)
+Config.setX264Preset('ultrafast')
 Config.setConcurrency(8)
-
-// Bias x264 toward clean dark-surface gradients while keeping file size web-friendly.
-Config.overrideFfmpegCommand(({ type, args }) => {
-  if (type !== 'stitcher') return args
-  const outIdx = args.length - 1
-  return [
-    ...args.slice(0, outIdx),
-    '-x264-params',
-    'aq-mode=3:aq-strength=0.95:deblock=-1,-1',
-    '-movflags',
-    '+faststart',
-    args[outIdx],
-  ]
-})

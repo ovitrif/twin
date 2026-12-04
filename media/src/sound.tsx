@@ -4,7 +4,7 @@ import { FPS } from './theme'
 import voMeta from './vo.json'
 
 export type Cue = { id: keyof typeof voMeta; at: number; volume?: number }
-export type Hit = { name: 'whoosh' | 'impact' | 'shutter' | 'tick' | 'shimmer'; at: number; volume?: number }
+export type Hit = { name: 'whoosh' | 'impact' | 'hit' | 'shutter' | 'tick' | 'shimmer' | 'rise'; at: number; volume?: number }
 
 const pad = 6
 
@@ -41,7 +41,7 @@ export const Sfx: React.FC<{ hits: Hit[] }> = ({ hits }) => (
   <>
     {hits.map((h, i) => (
       <Sequence key={i} from={Math.max(0, h.at)} durationInFrames={FPS * 2}>
-        <Audio src={staticFile(`audio/sfx/${h.name}.wav`)} volume={h.volume ?? 0.35} />
+        <Audio src={staticFile(`audio/sfx/${h.name}.wav`)} volume={h.volume ?? 0.5} />
       </Sequence>
     ))}
   </>

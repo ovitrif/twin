@@ -45,9 +45,8 @@ const fbm = (px: number, py: number) => {
 }
 
 /**
- * Cloudy, organic domain-warped fBm backdrop matching ovitrif.com/apps/twin/'s WebGL shader,
- * with grayish mist clouds, deep dark pockets, subtle Twin green/cyan glows, and fine static dither
- * so 8-bit H.264 encodes cleanly without concentric gradient rings.
+ * Colored organic domain-warped fBm cloud backdrop ported 1:1 from ovitrif.com/apps/twin/'s WebGL #shader:
+ * Twin green (#3ddc84) and cyan (#5ec8f0) clouds floating over deep #131315 obsidian pockets (zero gray mist).
  */
 export const Backdrop: React.FC<{ glow?: number; variant?: BgVariant }> = ({ variant = 'website' }) => {
   const f = useCurrentFrame()
@@ -64,65 +63,24 @@ export const Backdrop: React.FC<{ glow?: number; variant?: BgVariant }> = ({ var
     const img = ctx.createImageData(w, h)
     const data = img.data
 
-    // Slow, calm atmospheric drift across the video
     const sec = f / fps
-    const t = 12.0 * 0.045 + sec * 0.016
+    const t = 12.0 * 0.045 + sec * 0.022
     const aspect = w / h
 
-    // Variant palette parameters: base dark ground, grey cloud mist, and Twin green/cyan shader blobs
+    // Pure Twin website #shader palette: deep #131315 ground + vibrant green/cyan clouds (NO gray fog).
     const cfg =
-      variant === 'smoke'
-        ? {
-            baseR: 13,
-            baseG: 14,
-            baseB: 16,
-            mistR: 54,
-            mistG: 57,
-            mistB: 64,
-            mistStrength: 0.92,
-            mistLo: 0.30,
-            mistHi: 0.78,
-            greenAmp: 0.0,
-            cyanAmp: 0.0,
-            grain: 3.4,
-          }
-        : variant === 'nebula'
-          ? {
-              baseR: 11,
-              baseG: 12,
-              baseB: 14,
-              mistR: 62,
-              mistG: 66,
-              mistB: 75,
-              mistStrength: 0.96,
-              mistLo: 0.28,
-              mistHi: 0.76,
-              greenAmp: 0.30,
-              cyanAmp: 0.28,
-              grain: 3.8,
-            }
-          : {
-              // 'website': closest to ovitrif.com/apps/twin/ #shader + soft cloudy charcoal mist
-              baseR: 16,
-              baseG: 16,
-              baseB: 19,
-              mistR: 48,
-              mistG: 51,
-              mistB: 57,
-              mistStrength: 0.85,
-              mistLo: 0.31,
-              mistHi: 0.78,
-              greenAmp: 0.20,
-              cyanAmp: 0.18,
-              grain: 1.2,
-            }
+      variant === 'nebula'
+        ? { greenAmp: 0.54, cyanAmp: 0.48, leftAmp: 0.24, grain: 0.9 }
+        : { greenAmp: 0.46, cyanAmp: 0.40, leftAmp: 0.20, grain: 0.8 }
 
-    const ax = 0.70 + 0.05 * Math.sin(t * 2.4)
-    const ay = 0.40 + 0.05 * Math.cos(t * 1.9)
-    const bx = 0.86 + 0.05 * Math.cos(t * 2.1)
-    const by = 0.72 + 0.05 * Math.sin(t * 2.6)
-    const cx = 0.24 + 0.05 * Math.sin(t * 1.6 + 1.2)
-    const cy = 0.66 + 0.04 * Math.cos(t * 1.8)
+    // Positions match ovitrif.com/apps/twin/ #shader (converted from WebGL bottom-up uv to canvas top-down uv)
+    const ax = 0.72 + 0.06 * Math.sin(t * 3.0)
+    const ay = 0.38 - 0.06 * Math.cos(t * 2.0)
+    const bx = 0.88 + 0.05 * Math.cos(t * 2.4)
+    const by = 0.72 - 0.05 * Math.sin(t * 3.1)
+    // Gentle left-side green/cyan balance cloud so wide 16:9 frames stay alive without washing out deep black pockets
+    const cx = 0.20 + 0.05 * Math.sin(t * 1.9 + 1.1)
+    const cy = 0.74 + 0.05 * Math.cos(t * 2.1)
 
     let p = 0
     for (let y = 0; y < h; y++) {
@@ -130,30 +88,28 @@ export const Backdrop: React.FC<{ glow?: number; variant?: BgVariant }> = ({ var
       for (let x = 0; x < w; x++) {
         const uvX = x / w
         const qx = uvX * aspect
-        const qy = uvY
+        const qy = 1.0 - uvY
 
-        const wx = fbm(qx * 1.35 + t, qy * 1.35 + t * 0.6)
-        const wy = fbm(qx * 1.35 - t + 3.7, qy * 1.35 - t * 0.5 + 1.9)
-        const field = fbm(qx * 1.65 + wx * 1.65 + t * 0.5, qy * 1.65 + wy * 1.65 - t * 0.32)
+        const wx = fbm(qx * 1.4 + t, qy * 1.4 + t)
+        const wy = fbm(qx * 1.4 - t + 3.7, qy * 1.4 - t + 3.7)
+        const field = fbm(qx * 1.8 + wx * 1.6 + t * 0.7, qy * 1.8 + wy * 1.6 - t * 0.4)
 
-        // Sculpted grey cloud mist with distinct dark pockets (smoothstep keeps valleys deep dark)
-        const cloudMask = smoothstep(cfg.mistLo, cfg.mistHi, field)
-        // Secondary broad blob mask so some regions stay true deep black
-        const blobA = smoothstep(0.76, 0.06, Math.hypot((uvX - ax) * 1.05, uvY - ay))
-        const blobB = smoothstep(0.68, 0.06, Math.hypot((uvX - bx) * 1.05, uvY - by))
-        const blobC = smoothstep(0.72, 0.08, Math.hypot((uvX - cx) * 1.05, uvY - cy))
+        const glowA = smoothstep(0.64, 0.0, Math.hypot(uvX - ax, uvY - ay))
+        const glowB = smoothstep(0.58, 0.0, Math.hypot(uvX - bx, uvY - by))
+        const glowC = smoothstep(0.54, 0.0, Math.hypot(uvX - cx, uvY - cy))
 
-        const mist = cloudMask * (0.28 + 0.72 * Math.max(blobA * 0.85, blobC * 0.92, blobB * 0.75)) * cfg.mistStrength
-        // Subtle Twin green (#3ddc84) & cyan (#5ec8f0) organic shader clouds
-        const gGlow = blobA * (0.3 + 0.7 * field) * cfg.greenAmp
-        const cGlow = blobB * (0.28 + 0.72 * field) * cfg.cyanAmp
+        const fA = 0.35 + 0.65 * field
+        const fB = 0.30 + 0.70 * field
 
-        // Static spatial dither grain (breaks up 8-bit quantization cleanly without shimmering)
+        // Exact website shader RGBs: green (0.24, 0.86, 0.52) & cyan (0.37, 0.78, 0.94) over #131315 (19, 19, 21)
+        const gCloud = glowA * fA * cfg.greenAmp + glowC * fA * (cfg.leftAmp * 0.55)
+        const cCloud = glowB * fB * cfg.cyanAmp + glowC * fB * (cfg.leftAmp * 0.75)
+
         const dither = (hash2(x * 1.13, y * 1.37) - 0.5) * cfg.grain
 
-        let r = cfg.baseR + (cfg.mistR - cfg.baseR) * mist + 61 * gGlow + 94 * cGlow + dither
-        let g = cfg.baseG + (cfg.mistG - cfg.baseG) * mist + 220 * gGlow + 200 * cGlow + dither
-        let b = cfg.baseB + (cfg.mistB - cfg.baseB) * mist + 132 * gGlow + 240 * cGlow + dither
+        const r = 19 + 61.2 * gCloud + 94.35 * cCloud + dither
+        const g = 19 + 219.3 * gCloud + 198.9 * cCloud + dither
+        const b = 21 + 132.6 * gCloud + 239.7 * cCloud + dither
 
         data[p++] = r < 0 ? 0 : r > 255 ? 255 : r
         data[p++] = g < 0 ? 0 : g > 255 ? 255 : g
@@ -383,6 +339,7 @@ export const Words: React.FC<{
         const p = spring({ frame: f - (at + i * stagger), fps, config: { damping: 24, mass: 0.75, stiffness: 160 } })
         const col = accent[clean] ?? accent[clean.toLowerCase()] ?? color
         const useGrad = gradient && !(clean in accent) && !(clean.toLowerCase() in accent)
+        const gradPos = words.length > 1 ? Math.round((i / (words.length - 1)) * 100) : 50
         return (
           <span
             key={i}
@@ -391,6 +348,8 @@ export const Words: React.FC<{
               paddingBottom: '0.06em',
               color: useGrad ? 'transparent' : col,
               backgroundImage: useGrad ? c.headingGradient : undefined,
+              backgroundSize: useGrad ? '220% 220%' : undefined,
+              backgroundPosition: useGrad ? `${gradPos}% ${gradPos}%` : undefined,
               WebkitBackgroundClip: useGrad ? 'text' : undefined,
               backgroundClip: useGrad ? 'text' : undefined,
               opacity: Math.min(1, p * 1.4),

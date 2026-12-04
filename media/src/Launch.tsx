@@ -7,7 +7,6 @@ import {
   type BgVariant,
   Clip,
   Glint,
-  Kbd,
   Lights,
   Logo,
   MacCursor,
@@ -45,30 +44,30 @@ const AT = {
 
 export const LAUNCH_FRAMES = AT.outro + OUTRO
 
-/** Scene 1: Live side-by-side Android + iPhone hook with Twin's real per-phone floating title bar. */
+/** Scene 1: Live side-by-side Android + iPhone hook with Twin's real single-phone floating title bar. */
 const HookScene: React.FC<{ barVariant: BarVariant }> = ({ barVariant }) => {
   const f = useCurrentFrame()
   const { fps } = useVideoConfig()
   const phonesIn = spring({ frame: f + 6, fps, config: { damping: 22, mass: 0.9 } })
-  const out = fade(f, HOOK - 14, HOOK)
-  const barVis = fade(f, 58, 70) * (1 - fade(f, 168, 182))
+  const out = fade(f, HOOK - 12, HOOK)
+  const barVis = fade(f, 44, 56) * (1 - fade(f, 158, 172))
 
   // Smooth single-bar glide at a rock-solid fixed top=-34 baseline (zero phone drift/jump between states).
   const isSwitch = barVariant === 'hover-switch'
   const slideT = isSwitch
-    ? interpolate(f, [110, 126], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+    ? interpolate(f, [96, 112], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
     : 0
   const barLeft = interpolate(slideT, [0, 1], [0, 336]) // 318 (Android width) + 18 (gap) = 336
   const barWidth = interpolate(slideT, [0, 1], [318, 327])
   const barTitle = slideT < 0.5 ? 'Pixel 10 Pro' : 'iPhone'
 
   const cursorX = isSwitch
-    ? interpolate(f, [52, 68, 108, 126], [80, 175, 175, 495], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
-    : interpolate(f, [52, 68], [80, 175], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+    ? interpolate(f, [38, 54, 94, 112], [80, 175, 175, 495], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+    : interpolate(f, [38, 54], [80, 175], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
   const cursorY = isSwitch
-    ? interpolate(f, [52, 68, 108, 126], [300, 190, 190, 210], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
-    : interpolate(f, [52, 68], [300, 190], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
-  const cursorVis = fade(f, 50, 62) * (1 - fade(f, 168, 180))
+    ? interpolate(f, [38, 54, 94, 112], [300, 190, 190, 210], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+    : interpolate(f, [38, 54], [300, 190], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+  const cursorVis = fade(f, 36, 48) * (1 - fade(f, 158, 170))
 
   return (
     <AbsoluteFill
@@ -80,14 +79,14 @@ const HookScene: React.FC<{ barVariant: BarVariant }> = ({ barVariant }) => {
       <div
         style={{
           position: 'absolute',
-          left: 130,
+          left: 124,
           top: 0,
           bottom: 0,
-          width: 760,
+          width: 820,
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'center',
-          gap: 28,
+          gap: 26,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, opacity: fade(f, 0, 8, 0.7, 1) }}>
@@ -98,8 +97,8 @@ const HookScene: React.FC<{ barVariant: BarVariant }> = ({ barVariant }) => {
         </div>
 
         <Words
-          text="Control your Android and iPhone side by side on your Mac."
-          size={64}
+          text="Control Android and iPhone side by side."
+          size={68}
           weight={800}
           at={0}
           stagger={2}
@@ -111,30 +110,29 @@ const HookScene: React.FC<{ barVariant: BarVariant }> = ({ barVariant }) => {
         <div
           style={{
             fontFamily: sans,
-            fontSize: 25,
-            lineHeight: 1.48,
+            fontSize: 27,
+            lineHeight: 1.42,
             color: c.muted,
-            maxWidth: 660,
-            opacity: fade(f, 16, 30),
-            transform: `translateY(${(1 - fade(f, 16, 30)) * 10}px)`,
+            opacity: fade(f, 14, 26),
+            transform: `translateY(${(1 - fade(f, 14, 26)) * 10}px)`,
           }}
         >
-          Live touch, typing, and shared clipboard at 60+ fps in one borderless window.
+          Live touch, typing, and shared clipboard in one window.
         </div>
 
         <div
           style={{
             display: 'flex',
             flexWrap: 'wrap',
-            gap: 28,
+            gap: 30,
             marginTop: 10,
             paddingTop: 22,
             borderTop: `1px solid ${c.line}`,
             fontFamily: sans,
-            fontSize: 19,
-            fontWeight: 500,
+            fontSize: 20,
+            fontWeight: 600,
             color: c.muted,
-            opacity: fade(f, 26, 40),
+            opacity: fade(f, 22, 34),
           }}
         >
           <span style={{ color: c.green }}>iOS and Android</span>
@@ -148,7 +146,7 @@ const HookScene: React.FC<{ barVariant: BarVariant }> = ({ barVariant }) => {
       <div
         style={{
           position: 'absolute',
-          right: 120,
+          right: 112,
           top: 174,
           opacity: Math.min(1, phonesIn * 1.35),
           transform: `translateY(${(1 - phonesIn) * 28}px) scale(${0.96 + phonesIn * 0.04})`,
@@ -177,7 +175,7 @@ const HookScene: React.FC<{ barVariant: BarVariant }> = ({ barVariant }) => {
               }}
             >
               <Img src={staticFile('assets/hero-android.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-              <TouchDot x={165} y={480} at={38} />
+              <TouchDot x={165} y={480} at={32} />
             </div>
           </div>
 
@@ -194,7 +192,7 @@ const HookScene: React.FC<{ barVariant: BarVariant }> = ({ barVariant }) => {
               }}
             >
               <Img src={staticFile('assets/hero-iphone.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-              <TouchDot x={170} y={420} at={54} />
+              <TouchDot x={170} y={420} at={48} />
             </div>
           </div>
 
@@ -205,13 +203,13 @@ const HookScene: React.FC<{ barVariant: BarVariant }> = ({ barVariant }) => {
   )
 }
 
-/** Scene 2: Clean brand reveal with animated Twin Cast mark. */
+/** Scene 2: Clean brand reveal with animated Twin Cast mark and three concise pillars. */
 const BrandScene: React.FC = () => {
   const f = useCurrentFrame()
   const { fps } = useVideoConfig()
-  const enter = spring({ frame: f - 2, fps, config: { damping: 24, mass: 0.85 } })
-  const out = fade(f, BRAND - 14, BRAND)
-  const cards = fade(f, 36, 54)
+  const enter = spring({ frame: f - 1, fps, config: { damping: 22, mass: 0.8 } })
+  const out = fade(f, BRAND - 12, BRAND)
+  const cards = fade(f, 30, 46)
 
   return (
     <AbsoluteFill
@@ -233,19 +231,19 @@ const BrandScene: React.FC = () => {
           transform: `translateY(${(1 - enter) * 20}px)`,
         }}
       >
-        <Logo size={118} draw={interpolate(f, [2, 34], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })} glow={22} />
-        <div style={{ fontFamily: sans, fontWeight: 800, fontSize: 122, letterSpacing: '-0.045em', lineHeight: 1 }}>
-          <Glint a={20} b={70}>Twin</Glint>
+        <Logo size={118} draw={interpolate(f, [2, 30], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })} glow={22} />
+        <div style={{ fontFamily: sans, fontWeight: 800, fontSize: 126, letterSpacing: '-0.045em', lineHeight: 1 }}>
+          <Glint a={14} b={62}>Twin</Glint>
         </div>
       </div>
 
       <Words
         text="Android and iPhone, driven from your Mac."
-        size={38}
+        size={40}
         weight={500}
         color={c.muted}
         align="center"
-        at={18}
+        at={14}
         stagger={2}
         tracking={-0.02}
         accent={{ Android: c.green, iPhone: c.cyan }}
@@ -254,27 +252,21 @@ const BrandScene: React.FC = () => {
       <div
         style={{
           display: 'flex',
-          gap: 44,
-          marginTop: 22,
+          gap: 54,
+          marginTop: 24,
+          paddingTop: 26,
+          borderTop: `1px solid ${c.line}`,
           opacity: cards,
           transform: `translateY(${(1 - cards) * 14}px)`,
         }}
       >
         {[
-          { title: 'Live touch and typing', sub: 'Click, drag, scroll, and type directly into either screen' },
-          { title: 'Shared clipboard', sub: 'Paste with ⌘V and copy straight back from Android' },
-          { title: 'Moves as one', sub: 'Both phones resize, rotate, and stay side by side' },
+          { label: 'Live touch and typing', color: c.green },
+          { label: 'Shared clipboard', color: c.cyan },
+          { label: 'One borderless window', color: c.text },
         ].map((item, i) => (
-          <div
-            key={i}
-            style={{
-              width: 340,
-              borderTop: '1px solid rgba(255,255,255,0.11)',
-              paddingTop: 18,
-            }}
-          >
-            <div style={{ fontFamily: sans, fontSize: 21, fontWeight: 600, color: c.text }}>{item.title}</div>
-            <div style={{ fontFamily: sans, fontSize: 17, color: c.muted, marginTop: 6, lineHeight: 1.45 }}>{item.sub}</div>
+          <div key={i} style={{ fontFamily: sans, fontSize: 23, fontWeight: 600, color: item.color }}>
+            {item.label}
           </div>
         ))}
       </div>
@@ -287,27 +279,26 @@ const MenuBarScene: React.FC = () => {
   const f = useCurrentFrame()
   const { fps } = useVideoConfig()
   const popIn = spring({ frame: f - 2, fps, config: { damping: 24, mass: 0.9 } })
-  const winIn = spring({ frame: f - 16, fps, config: { damping: 24, mass: 0.9 } })
+  const winIn = spring({ frame: f - 14, fps, config: { damping: 24, mass: 0.9 } })
   const out = fade(f, MENUBAR - 12, MENUBAR)
 
   const popW = 488
   const popH = 711
-  const popLeft = 632
+  const popLeft = 636
   const winW = 660
   const winH = 460
 
   return (
     <AbsoluteFill style={{ opacity: 1 - out }}>
-      {/* Twin tray icon aligns directly above the popover beak */}
       <MacMenuBar trayX={popLeft + popW / 2} />
 
       <div
         style={{
           position: 'absolute',
-          left: 110,
+          left: 100,
           top: 36,
           bottom: 0,
-          width: 470,
+          width: 496,
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'center',
@@ -315,33 +306,42 @@ const MenuBarScene: React.FC = () => {
         }}
       >
         <Words
-          text="One play button in your menu bar."
-          size={54}
-          weight={700}
-          at={4}
+          text="One click in your menu bar."
+          size={58}
+          weight={800}
+          at={2}
           stagger={2}
-          tracking={-0.035}
+          tracking={-0.036}
+          lineHeight={1.06}
           gradient
         />
         <div
           style={{
             fontFamily: sans,
-            fontSize: 24,
-            lineHeight: 1.5,
+            fontSize: 26,
+            lineHeight: 1.44,
             color: c.muted,
-            opacity: fade(f, 14, 28),
-            transform: `translateY(${(1 - fade(f, 14, 28)) * 10}px)`,
+            opacity: fade(f, 12, 24),
+            transform: `translateY(${(1 - fade(f, 12, 24)) * 10}px)`,
           }}
         >
-          Launch Android phones, iPhones, emulators, and running simulators from one place, or detach as a standard macOS window.
+          Phones, emulators, and simulators in one place.
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 12, opacity: fade(f, 26, 40) }}>
-          <div style={{ borderTop: '1px solid rgba(255,255,255,0.09)', paddingTop: 14, fontFamily: sans, fontSize: 18, color: c.text }}>
-            Physical phones and Side by side
-          </div>
-          <div style={{ borderTop: '1px solid rgba(255,255,255,0.09)', paddingTop: 14, fontFamily: sans, fontSize: 18, color: c.text }}>
-            Android AVDs and iOS simulators
-          </div>
+        <div
+          style={{
+            display: 'flex',
+            gap: 26,
+            marginTop: 8,
+            paddingTop: 20,
+            borderTop: `1px solid ${c.line}`,
+            fontFamily: sans,
+            fontSize: 19,
+            fontWeight: 600,
+            opacity: fade(f, 22, 34),
+          }}
+        >
+          <span style={{ color: c.green }}>Side by side</span>
+          <span style={{ color: c.cyan }}>Detachable window</span>
         </div>
       </div>
 
@@ -355,42 +355,40 @@ const MenuBarScene: React.FC = () => {
           transform: `translateY(${(1 - popIn) * 16}px)`,
         }}
       >
-        <AppWindow width={popW} height={popH} radius={18} border={false}>
-          <Clip src="01-popover" from={0.1} rate={1.3} width={popW} height={popH} />
-        </AppWindow>
+        <Clip src="01-popover" from={0.1} rate={1.35} width={popW} height={popH} />
       </div>
 
       {/* Real Twin detached window */}
       <div
         style={{
           position: 'absolute',
-          left: 1166,
+          left: 1170,
           top: 214,
           width: winW,
           display: 'flex',
           flexDirection: 'column',
-          gap: 24,
+          gap: 20,
           opacity: Math.min(1, winIn * 1.4),
           transform: `translateY(${(1 - winIn) * 22}px)`,
         }}
       >
         <AppWindow width={winW} height={winH} radius={14}>
-          <Clip src="03-window" from={0.2} rate={1.25} width={winW} height={winH} />
+          <Clip src="03-window" from={0.2} rate={1.3} width={winW} height={winH} />
         </AppWindow>
         <div
           style={{
             display: 'flex',
             justifyContent: 'space-between',
-            borderTop: '1px solid rgba(255,255,255,0.09)',
+            borderTop: `1px solid ${c.line}`,
             paddingTop: 14,
             fontFamily: sans,
-            fontSize: 17,
+            fontSize: 18,
             color: c.muted,
-            opacity: fade(f, 34, 48),
+            opacity: fade(f, 30, 42),
           }}
         >
           <span style={{ color: c.text, fontWeight: 600 }}>Open as window</span>
-          <span>Lives in the Dock and reopens the way you left it</span>
+          <span>Lives in your Dock</span>
         </div>
       </div>
     </AbsoluteFill>
@@ -412,10 +410,10 @@ const PairScene: React.FC = () => {
       <div
         style={{
           position: 'absolute',
-          left: 150,
+          left: 130,
           top: 0,
           bottom: 0,
-          width: 720,
+          width: 820,
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'center',
@@ -423,39 +421,40 @@ const PairScene: React.FC = () => {
         }}
       >
         <Words
-          text="Pair Android over Wi-Fi in one scan."
-          size={60}
-          weight={700}
-          at={4}
+          text="Pair Android in one scan."
+          size={66}
+          weight={800}
+          at={2}
           stagger={2}
-          tracking={-0.035}
+          tracking={-0.036}
+          lineHeight={1.06}
           gradient
         />
 
         <div
           style={{
             fontFamily: sans,
-            fontSize: 26,
-            lineHeight: 1.5,
+            fontSize: 27,
+            lineHeight: 1.44,
             color: c.muted,
-            opacity: fade(f, 14, 28),
-            transform: `translateY(${(1 - fade(f, 14, 28)) * 10}px)`,
+            opacity: fade(f, 12, 24),
+            transform: `translateY(${(1 - fade(f, 12, 24)) * 10}px)`,
           }}
         >
-          Point your Android camera from Wireless debugging. Twin handles mDNS discovery, adb pair, adb connect, and automatic reconnects.
+          Point your camera once. Twin connects over Wi-Fi and stays connected.
         </div>
 
         <div
           style={{
             display: 'flex',
-            gap: 32,
-            marginTop: 14,
+            gap: 34,
+            marginTop: 10,
             paddingTop: 22,
-            borderTop: '1px solid rgba(255,255,255,0.09)',
+            borderTop: `1px solid ${c.line}`,
             fontFamily: sans,
             fontSize: 20,
-            fontWeight: 500,
-            opacity: fade(f, 22, 36),
+            fontWeight: 600,
+            opacity: fade(f, 20, 32),
           }}
         >
           <span style={{ color: c.green }}>mDNS discovery</span>
@@ -467,31 +466,29 @@ const PairScene: React.FC = () => {
       <div
         style={{
           position: 'absolute',
-          right: 210,
+          right: 196,
           top: (1080 - h) / 2,
           opacity: Math.min(1, enter * 1.4),
           transform: `translateY(${(1 - enter) * 22}px) scale(${0.975 + enter * 0.025})`,
         }}
       >
-        <AppWindow width={w} height={h} radius={20} border={false}>
-          <Clip src="02-pair" from={0.5} rate={0.9} width={w} height={h} />
-        </AppWindow>
+        <Clip src="02-pair" from={0.5} rate={0.95} width={w} height={h} />
       </div>
     </AbsoluteFill>
   )
 }
 
-/** Scene 5: Twin 1.3.1 Mirror Capture showcase (real 2x Retina interactive capture bar & popovers). */
+/** Scene 5: Twin Mirror Capture showcase — floating alpha-transparent phones, bar, popovers, and unclipped Trim. */
 const CaptureScene: React.FC = () => {
   const f = useCurrentFrame()
   const { fps } = useVideoConfig()
   const enter = spring({ frame: f, fps, config: { damping: 24, mass: 0.9 } })
   const out = fade(f, CAPTURE - 12, CAPTURE)
 
-  const w = 668
-  const h = 856
-  // Highlight which beat is active as the capture video plays
-  const step = f < 92 ? 0 : f < 196 ? 1 : 2
+  // Exact 668:890 aspect ratio from capture-web.mjs (includes full expanded Trim panel with zero clipping)
+  const w = 640
+  const h = 853
+  const step = f < 86 ? 0 : f < 182 ? 1 : 2
 
   return (
     <AbsoluteFill style={{ opacity: 1 - out }}>
@@ -501,86 +498,73 @@ const CaptureScene: React.FC = () => {
           left: 130,
           top: 0,
           bottom: 0,
-          width: 780,
+          width: 820,
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'center',
-          gap: 24,
+          gap: 26,
         }}
       >
         <Words
-          text="Shoot, record, and trim in place."
-          size={60}
-          weight={700}
-          at={4}
+          text="Shoot, record, and trim."
+          size={66}
+          weight={800}
+          at={2}
           stagger={2}
-          tracking={-0.035}
+          tracking={-0.036}
+          lineHeight={1.06}
           gradient
         />
 
         <div
           style={{
             fontFamily: sans,
-            fontSize: 25,
-            lineHeight: 1.5,
+            fontSize: 27,
+            lineHeight: 1.44,
             color: c.muted,
-            maxWidth: 700,
-            opacity: fade(f, 14, 28),
-            transform: `translateY(${(1 - fade(f, 14, 28)) * 10}px)`,
+            opacity: fade(f, 12, 24),
+            transform: `translateY(${(1 - fade(f, 12, 24)) * 10}px)`,
           }}
         >
-          Hover below the phones for the glass capture bar. Snap phone-resolution PNGs, record 60 fps H.264 video with touch dots, or trim right in place.
+          Full-resolution shots and 60 fps video, right below the phones.
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 18, marginTop: 14, opacity: fade(f, 24, 38) }}>
+        {/* Clean single-line keynote beats (no walls of dense copy) */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 18, marginTop: 12, opacity: fade(f, 20, 32) }}>
           {[
-            {
-              title: 'Target both phones or one',
-              sub: 'Concentric outer ring frames your pick and stays out of every recording.',
-              active: step === 0,
-              color: c.cyan,
-            },
-            {
-              title: 'Shot ⌘S and 60 fps Record ⌘R',
-              sub: 'Sharp PNGs and H.264 MP4s with live touch dots and inline trim.',
-              active: step === 1,
-              color: c.green,
-            },
-            {
-              title: 'Recent captures and settings popovers',
-              sub: 'Drag thumbnails straight into PRs or Slack, Copy, Show, or Trim.',
-              active: step === 2,
-              color: c.cyan,
-            },
+            { title: 'Pick both phones or one', active: step === 0, color: c.cyan },
+            { title: 'Shot ⌘S and 60 fps Record ⌘R', active: step === 1, color: c.green },
+            { title: 'Drag, copy, or trim in place', active: step === 2, color: c.cyan },
           ].map((item, idx) => (
             <div
               key={idx}
               style={{
-                borderLeft: `3px solid ${item.active ? item.color : 'rgba(255,255,255,0.16)'}`,
-                paddingLeft: 18,
+                borderLeft: `3px solid ${item.active ? item.color : 'rgba(255,255,255,0.18)'}`,
+                paddingLeft: 20,
                 opacity: item.active ? 1 : 0.62,
+                fontFamily: sans,
+                fontSize: 24,
+                fontWeight: 600,
+                color: c.text,
               }}
             >
-              <div style={{ fontFamily: sans, fontSize: 21, fontWeight: 600, color: c.text }}>{item.title}</div>
-              <div style={{ fontFamily: sans, fontSize: 17, color: c.muted, marginTop: 4, lineHeight: 1.45 }}>{item.sub}</div>
+              {item.title}
             </div>
           ))}
         </div>
       </div>
 
-      {/* Exact 1:1 native scale Twin Capture bar + phones + glass popovers */}
+      {/* Pure floating alpha-transparent Capture footage — ZERO wrapper box or frame, ZERO Trim cutout */}
       <div
         style={{
           position: 'absolute',
-          right: 120,
+          right: 118,
           top: (1080 - h) / 2,
           opacity: Math.min(1, enter * 1.4),
           transform: `translateY(${(1 - enter) * 20}px)`,
         }}
       >
-        <AppWindow width={w} height={h} radius={20} border={false}>
-          <Clip src="04-capture" from={0.2} rate={2.28} width={w} height={h} />
-        </AppWindow>
+        <Clip src="04-capture" from={0.15} rate={2.28} width={w} height={h} />
       </div>
     </AbsoluteFill>
   )
@@ -590,18 +574,18 @@ const CaptureScene: React.FC = () => {
 const CliScene: React.FC = () => {
   const f = useCurrentFrame()
   const { fps } = useVideoConfig()
-  const termIn = spring({ frame: f - 6, fps, config: { damping: 24, mass: 0.9 } })
+  const termIn = spring({ frame: f - 4, fps, config: { damping: 24, mass: 0.9 } })
   const out = fade(f, CLI - 12, CLI)
 
   const cmd1 = 'twin shot both'
   const cmd2 = 'twin record start && sleep 6 && twin record stop'
   const cmd3 = 'twin iphone ui --json | head -n 3'
 
-  const out1 = fade(f, 40, 48)
-  const line2 = fade(f, 70, 76)
-  const out2 = fade(f, 126, 134)
-  const line3 = fade(f, 158, 164)
-  const out3 = fade(f, 204, 214)
+  const out1 = fade(f, 34, 42)
+  const line2 = fade(f, 62, 68)
+  const out2 = fade(f, 114, 122)
+  const line3 = fade(f, 144, 150)
+  const out3 = fade(f, 190, 200)
 
   return (
     <AbsoluteFill
@@ -609,31 +593,31 @@ const CliScene: React.FC = () => {
         alignItems: 'center',
         justifyContent: 'center',
         flexDirection: 'column',
-        gap: 36,
+        gap: 34,
         opacity: 1 - out,
         transform: `translateY(${out * -12}px)`,
       }}
     >
       <div style={{ maxWidth: 1180, textAlign: 'center' }}>
         <Words
-          text="Scriptable CLI for AI agents."
-          size={58}
-          weight={700}
+          text="Built for scripts and agents."
+          size={62}
+          weight={800}
           align="center"
           gradient
           stagger={2}
           at={2}
-          tracking={-0.035}
+          tracking={-0.036}
         />
       </div>
 
       <div
         style={{
-          width: 1140,
+          width: 1160,
           borderRadius: 16,
           overflow: 'hidden',
           background: c.surface,
-          border: '1px solid rgba(255,255,255,0.09)',
+          border: '1px solid rgba(255,255,255,0.10)',
           boxShadow: 'inset 0 1px 0 rgba(225,230,245,0.18)',
           opacity: Math.min(1, termIn * 1.4),
           transform: `translateY(${(1 - termIn) * 24}px) scale(${0.975 + termIn * 0.025})`,
@@ -672,7 +656,7 @@ const CliScene: React.FC = () => {
           <div style={{ display: 'flex', gap: 14 }}>
             <span style={{ color: c.green }}>$</span>
             <span style={{ color: c.text }}>
-              <Typed text={cmd1} at={14} dur={22} color={c.green} />
+              <Typed text={cmd1} at={12} dur={20} color={c.green} />
             </span>
           </div>
           <div style={{ paddingLeft: 26, color: c.cyan, opacity: out1, transform: `translateY(${(1 - out1) * 5}px)` }}>
@@ -684,7 +668,7 @@ const CliScene: React.FC = () => {
           <div style={{ display: 'flex', gap: 14, opacity: line2 }}>
             <span style={{ color: c.green }}>$</span>
             <span style={{ color: c.text }}>
-              <Typed text={cmd2} at={74} dur={46} color={c.green} />
+              <Typed text={cmd2} at={66} dur={44} color={c.green} />
             </span>
           </div>
           <div style={{ paddingLeft: 26, color: c.cyan, opacity: out2, transform: `translateY(${(1 - out2) * 5}px)` }}>
@@ -696,7 +680,7 @@ const CliScene: React.FC = () => {
           <div style={{ display: 'flex', gap: 14, opacity: line3 }}>
             <span style={{ color: c.cyan }}>$</span>
             <span style={{ color: c.text }}>
-              <Typed text={cmd3} at={162} dur={36} color={c.cyan} />
+              <Typed text={cmd3} at={148} dur={38} color={c.cyan} />
             </span>
           </div>
           <div
@@ -729,10 +713,10 @@ const CliScene: React.FC = () => {
         </div>
       </div>
 
-      <div style={{ display: 'flex', gap: 38, fontFamily: sans, fontSize: 19, color: c.muted, opacity: fade(f, 24, 38) }}>
-        <span>Captures over local socket</span>
-        <span>VoiceOver UI tree over USB</span>
-        <span>Linux CLI for Android</span>
+      <div style={{ display: 'flex', gap: 44, fontFamily: sans, fontSize: 20, fontWeight: 600, color: c.muted, opacity: fade(f, 20, 32) }}>
+        <span style={{ color: c.green }}>Local socket</span>
+        <span style={{ color: c.cyan }}>iPhone UI tree</span>
+        <span>macOS and Linux</span>
       </div>
     </AbsoluteFill>
   )
@@ -743,13 +727,13 @@ const OutroScene: React.FC = () => {
   const f = useCurrentFrame()
   const { fps } = useVideoConfig()
   const s = spring({ frame: f, fps, config: { damping: 24, mass: 0.85 } })
-  const qrIn = spring({ frame: f - 14, fps, config: { damping: 24, mass: 0.9 } })
+  const qrIn = spring({ frame: f - 10, fps, config: { damping: 24, mass: 0.9 } })
   return (
     <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 24 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 30, opacity: s, transform: `translateY(${(1 - s) * 16}px)` }}>
-        <Logo size={104} draw={interpolate(f, [0, 30], [0, 1], { extrapolateRight: 'clamp' })} glow={24} />
-        <div style={{ fontFamily: sans, fontWeight: 800, fontSize: 108, letterSpacing: '-0.045em', lineHeight: 1 }}>
-          <Glint a={16} b={62}>Twin</Glint>
+        <Logo size={104} draw={interpolate(f, [0, 26], [0, 1], { extrapolateRight: 'clamp' })} glow={24} />
+        <div style={{ fontFamily: sans, fontWeight: 800, fontSize: 110, letterSpacing: '-0.045em', lineHeight: 1 }}>
+          <Glint a={12} b={56}>Twin</Glint>
         </div>
       </div>
 
@@ -759,7 +743,7 @@ const OutroScene: React.FC = () => {
         weight={500}
         color={c.muted}
         align="center"
-        at={10}
+        at={8}
         stagger={2}
         tracking={-0.018}
         accent={{ Android: c.green, iPhone: c.cyan }}
@@ -808,7 +792,7 @@ const OutroScene: React.FC = () => {
           fontSize: 19,
           color: c.dim,
           marginTop: 6,
-          opacity: fade(f, 32, 46),
+          opacity: fade(f, 26, 40),
         }}
       >
         <span>ovitrif.com/apps/twin</span>
@@ -823,29 +807,39 @@ const OutroScene: React.FC = () => {
 
 const CUES: Cue[] = checkCues(
   [
-    { id: 'launch-hook', at: AT.hook + 10 },
+    { id: 'launch-hook', at: AT.hook + 8 },
     { id: 'launch-brand', at: AT.brand + 10 },
-    { id: 'launch-menubar', at: AT.menubar + 10 },
-    { id: 'launch-pair', at: AT.pair + 10 },
-    { id: 'launch-capture', at: AT.capture + 10 },
-    { id: 'launch-cli', at: AT.cli + 10 },
-    { id: 'launch-outro', at: AT.outro + 12 },
+    { id: 'launch-menubar', at: AT.menubar + 8 },
+    { id: 'launch-pair', at: AT.pair + 8 },
+    { id: 'launch-capture', at: AT.capture + 8 },
+    { id: 'launch-cli', at: AT.cli + 8 },
+    { id: 'launch-outro', at: AT.outro + 10 },
   ],
   LAUNCH_FRAMES,
 )
 
+// Lively Pubkeychain-grade SFX choreography synced to touches, transitions, drops, and actions.
 const HITS: Hit[] = [
-  { name: 'tick', at: AT.hook + 38, volume: 0.22 },
-  { name: 'tick', at: AT.hook + 54, volume: 0.22 },
-  { name: 'shimmer', at: AT.brand + 10, volume: 0.34 },
-  { name: 'whoosh', at: AT.menubar - 4, volume: 0.26 },
-  { name: 'whoosh', at: AT.pair - 4, volume: 0.26 },
-  { name: 'whoosh', at: AT.capture - 4, volume: 0.26 },
-  { name: 'shutter', at: AT.capture + 92, volume: 0.34 },
-  { name: 'whoosh', at: AT.cli - 4, volume: 0.26 },
-  { name: 'tick', at: AT.cli + 40, volume: 0.2 },
-  { name: 'tick', at: AT.cli + 126, volume: 0.2 },
-  { name: 'shimmer', at: AT.outro + 8, volume: 0.34 },
+  { name: 'tick', at: AT.hook + 32, volume: 0.42 },
+  { name: 'tick', at: AT.hook + 48, volume: 0.42 },
+  { name: 'tick', at: AT.hook + 96, volume: 0.34 },
+  { name: 'rise', at: AT.brand - 34, volume: 0.42 },
+  { name: 'impact', at: AT.brand + 1, volume: 0.78 },
+  { name: 'shimmer', at: AT.brand + 16, volume: 0.48 },
+  { name: 'whoosh', at: AT.menubar - 5, volume: 0.46 },
+  { name: 'hit', at: AT.menubar + 14, volume: 0.44 },
+  { name: 'whoosh', at: AT.pair - 5, volume: 0.46 },
+  { name: 'hit', at: AT.pair + 44, volume: 0.44 },
+  { name: 'whoosh', at: AT.capture - 5, volume: 0.46 },
+  { name: 'shutter', at: AT.capture + 66, volume: 0.62 },
+  { name: 'tick', at: AT.capture + 114, volume: 0.38 },
+  { name: 'tick', at: AT.capture + 150, volume: 0.38 },
+  { name: 'whoosh', at: AT.cli - 5, volume: 0.46 },
+  { name: 'tick', at: AT.cli + 34, volume: 0.38 },
+  { name: 'tick', at: AT.cli + 114, volume: 0.38 },
+  { name: 'tick', at: AT.cli + 190, volume: 0.38 },
+  { name: 'impact', at: AT.outro + 1, volume: 0.66 },
+  { name: 'shimmer', at: AT.outro + 12, volume: 0.50 },
 ]
 
 export type LaunchProps = {
@@ -877,7 +871,7 @@ export const Launch: React.FC<LaunchProps> = ({ bgVariant = 'website', barVarian
     <Sequence from={AT.outro} durationInFrames={OUTRO}>
       <OutroScene />
     </Sequence>
-    <Music src="audio/launch-music.wav" cues={CUES} base={0.52} under={0.2} total={LAUNCH_FRAMES} fadeOut={36} />
+    <Music src="audio/launch-music.wav" cues={CUES} base={0.72} under={0.30} total={LAUNCH_FRAMES} fadeOut={30} />
     <Sfx hits={HITS} />
     <Voice cues={CUES} />
   </AbsoluteFill>

@@ -1,106 +1,106 @@
 {
   "launch-hook": {
-    "duration": 5.693,
+    "duration": 5.316,
     "text": "Stop reaching for your phones. Control Android and iPhone side by side, live on your Mac."
   },
   "launch-brand": {
-    "duration": 6.252,
+    "duration": 5.774,
     "text": "Meet Twin. One borderless window with live touch, typing, and shared clipboard across both phones."
   },
   "launch-menubar": {
-    "duration": 7.221,
+    "duration": 6.766,
     "text": "Start from your menu bar. Launch both phones, emulators, or simulators in one click, or pop it out as a full window."
   },
   "launch-pair": {
-    "duration": 6.435,
+    "duration": 6.123,
     "text": "Pairing Android takes one scan. Point your camera at the code, and Twin connects over Wi-Fi and stays connected."
   },
   "launch-capture": {
-    "duration": 8.952,
+    "duration": 8.446,
     "text": "Need a screenshot or a quick demo? Capture both screens at full phone resolution, record smooth video with touch dots, and trim right inside the app."
   },
   "launch-cli": {
-    "duration": 8.565,
+    "duration": 8.109,
     "text": "Built for automation too. Capture screenshots, record video, and inspect your live iPhone screen straight from your terminal or AI agents."
   },
   "launch-outro": {
-    "duration": 2.349,
+    "duration": 1.974,
     "text": "Twin. Open source on GitHub."
   },
   "walk-intro": {
-    "duration": 1.893,
+    "duration": 1.569,
     "text": "Twin. A quick walkthrough."
   },
   "walk-pop-0": {
-    "duration": 6.827,
+    "duration": 6.62,
     "text": "Open Twin from your menu bar to see every connected phone, Android emulator, and running simulator in one list."
   },
   "walk-pop-1": {
-    "duration": 5.008,
+    "duration": 4.781,
     "text": "With both phones ready, one play button launches Android and iPhone side by side."
   },
   "walk-pop-2": {
-    "duration": 4.69,
+    "duration": 4.454,
     "text": "Jump between Devices, Pair, Logs, and Settings with your keyboard or the tab bar."
   },
   "walk-win-0": {
-    "duration": 4.782,
+    "duration": 4.598,
     "text": "Want it on screen longer? Detach the popover into a full window that stays in your Dock."
   },
   "walk-pair-0": {
-    "duration": 2.514,
+    "duration": 2.371,
     "text": "Open Pair to add an Android phone wirelessly."
   },
   "walk-pair-1": {
-    "duration": 6.101,
+    "duration": 5.763,
     "text": "Scan the code from Wireless debugging, and Twin discovers the phone, pairs it, and reconnects on its own."
   },
   "walk-pair-2": {
-    "duration": 3.673,
+    "duration": 3.404,
     "text": "Scan it once, and it stays ready whenever your phone is on Wi-Fi."
   },
   "walk-mirror-0": {
-    "duration": 5.479,
+    "duration": 5.261,
     "text": "Both phones live inside one borderless window that moves together at sixty frames a second."
   },
   "walk-mirror-1": {
-    "duration": 5.184,
+    "duration": 4.954,
     "text": "Click, drag, scroll, and type right into either screen, and paste from your Mac with command V."
   },
   "walk-mirror-2": {
-    "duration": 5.988,
+    "duration": 5.677,
     "text": "Hold command to show the title bar, drag any edge to resize, and let the window rotate with your phone."
   },
   "walk-cap-0": {
-    "duration": 5.695,
+    "duration": 5.349,
     "text": "Move your cursor below the phones for the capture bar, and pick both screens, Android, or iPhone."
   },
   "walk-cap-1": {
-    "duration": 4.199,
+    "duration": 3.898,
     "text": "Press command S for a full-resolution screenshot straight from the live stream."
   },
   "walk-cap-2": {
-    "duration": 5.686,
+    "duration": 5.399,
     "text": "Press command R to record smooth video with touch dots, while the red frame stays out of your recording."
   },
   "walk-cap-3": {
-    "duration": 5.754,
+    "duration": 5.512,
     "text": "Drag the saved thumbnail right into Slack or a pull request, or copy, reveal, and trim it in place."
   },
   "walk-cap-4": {
-    "duration": 5.919,
+    "duration": 5.65,
     "text": "Open Captures for recent files, or settings to adjust touches, frame rate, and where captures save."
   },
   "walk-cli-0": {
-    "duration": 6.244,
+    "duration": 5.793,
     "text": "From any terminal or coding agent, run twin shot and twin record to capture straight from your open window."
   },
   "walk-cli-1": {
-    "duration": 6.18,
+    "duration": 5.983,
     "text": "And run twin iPhone UI to read the live iPhone screen tree as JSON straight over USB."
   },
   "walk-end": {
-    "duration": 3.304,
+    "duration": 2.936,
     "text": "Twin. Android and iPhone, driven from your Mac."
   }
 }
