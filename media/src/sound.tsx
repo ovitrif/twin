@@ -4,7 +4,11 @@ import { FPS } from './theme'
 import voMeta from './vo.json'
 
 export type Cue = { id: keyof typeof voMeta; at: number; volume?: number }
-export type Hit = { name: 'whoosh' | 'impact' | 'hit' | 'shutter' | 'tick' | 'shimmer' | 'rise'; at: number; volume?: number }
+export type Hit = {
+  name: 'ping1' | 'ping2' | 'ping3' | 'ping4' | 'reveal' | 'slide' | 'tap' | 'shutter' | 'chime'
+  at: number
+  volume?: number
+}
 
 const pad = 6
 

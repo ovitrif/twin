@@ -116,11 +116,11 @@ const RAW_CHAPTERS: Chapter[] = [
         scale: 0.9,
         border: false,
         caps: [
-          [0.3, 'Hover for the glass capture bar', 'Switch smoothly between Both, Android, and iPhone with the concentric blue ring.', 'walk-cap-0'],
-          [4.2, 'Phone-resolution screenshots (⌘S)', 'Captures come straight from Twin frames with no macOS screen recording permission.', 'walk-cap-1'],
-          [7.4, '60 fps H.264 recordings (⌘R)', 'Red outer ring shows what records without entering the video; live touch dots show every tap.', 'walk-cap-2'],
-          [12.4, 'Act from the saved thumbnail toast', 'Drag straight into PRs or Slack, Show in Finder, Copy, or Trim in place.', 'walk-cap-3'],
-          [17.6, 'Recent captures and settings popovers', 'Browse recent files, toggle touches or window frame, switch 60/30 fps, and pick your save folder.', 'walk-cap-4'],
+          [0.3, 'Hover for the glass capture bar', 'Switch between Both, Android, and iPhone with the concentric ring.', 'walk-cap-0'],
+          [4.2, 'Phone-resolution screenshots (⌘S)', 'Captured straight from Twin frames—no screen recording permission.', 'walk-cap-1'],
+          [7.4, '60 fps H.264 recordings (⌘R)', 'Live touch dots show every tap while the red ring stays out of video.', 'walk-cap-2'],
+          [12.4, 'Act from the saved toast', 'Drag straight into PRs or Slack, Copy, Show, or Trim in place.', 'walk-cap-3'],
+          [17.6, 'Recent captures and settings', 'Toggle touches, frame rate, and save folder right from the bar.', 'walk-cap-4'],
         ],
       },
     ],
@@ -192,12 +192,19 @@ const CUES: Cue[] = checkCues(
 )
 
 const HITS: Hit[] = [
-  { name: 'shimmer', at: 12, volume: 0.3 },
-  ...timeline.map((t) => ({ name: 'whoosh' as const, at: t.start - 4, volume: 0.26 })),
+  { name: 'chime', at: 10, volume: 0.52 },
+  ...timeline.map((t) => ({ name: 'slide' as const, at: t.start - 4, volume: 0.44 })),
   ...timeline.flatMap((t) =>
-    t.shots.flatMap(({ shot, at }) => shot.caps.map((cap) => ({ name: 'tick' as const, at: at + capFrame(shot, cap[0]), volume: 0.12 }))),
+    t.shots.flatMap(({ shot, at }) =>
+      shot.caps.map((cap) => ({
+        name: (cap[3] === 'walk-cap-1' ? 'shutter' : 'tap') as Hit['name'],
+        at: at + capFrame(shot, cap[0]),
+        volume: cap[3] === 'walk-cap-1' ? 0.54 : 0.32,
+      })),
+    ),
   ),
-  { name: 'shimmer', at: WALK_FRAMES - OUTRO + 10, volume: 0.3 },
+  { name: 'reveal', at: WALK_FRAMES - OUTRO + 2, volume: 0.60 },
+  { name: 'chime', at: WALK_FRAMES - OUTRO + 12, volume: 0.54 },
 ]
 
 function activeCaption(shot: Shot, f: number) {
@@ -267,25 +274,36 @@ const MirrorShotView: React.FC<{ shot: MirrorShot; dur: number; chapter: string 
           transform: `translateY(${(1 - s) * 18}px)`,
         }}
       >
-        {/* Portrait dual-phone stage */}
+        {/* Portrait dual-phone stage with smooth single-bar glide (zero phone jump) */}
         <div style={{ position: 'relative', opacity: 1 - rotateT, transform: `scale(${1 - rotateT * 0.05})` }}>
           <div style={{ display: 'flex', gap: 18, position: 'relative' }}>
-            <div style={{ position: 'relative', width: 310, height: 692 }}>
-              <MirrorTitleBar width={310} title="Pixel 10 Pro" opacity={barVis} yOffset={(1 - barVis) * 6} />
-              <div style={{ position: 'relative', width: 310, height: 692, borderRadius: 42, overflow: 'hidden', boxShadow: '0 0 0 1px rgba(255,255,255,0.15)' }}>
-                <Img src={staticFile('assets/hero-android.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                <TouchDot x={155} y={440} at={215} />
-                <TouchDot x={190} y={510} at={275} />
-              </div>
-            </div>
-            <div style={{ position: 'relative', width: 319, height: 692 }}>
-              <div style={{ position: 'relative', width: 319, height: 692, borderRadius: 44, overflow: 'hidden', boxShadow: '0 0 0 1px rgba(255,255,255,0.15)' }}>
-                <Img src={staticFile('assets/hero-iphone.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                <TouchDot x={160} y={380} at={240} />
-                <TouchDot x={150} y={495} at={305} />
-              </div>
-            </div>
-            <MacCursor x={155} y={190} opacity={barVis} />
+            {(() => {
+              const glideT = interpolate(f, [Math.round(11.0 * FPS), Math.round(11.6 * FPS)], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
+              const barLeft = interpolate(glideT, [0, 1], [0, 328])
+              const barWidth = interpolate(glideT, [0, 1], [310, 319])
+              const barTitle = glideT < 0.5 ? 'Pixel 10 Pro' : 'iPhone'
+              const curX = interpolate(glideT, [0, 1], [155, 480])
+              return (
+                <>
+                  <MirrorTitleBar left={barLeft} width={barWidth} title={barTitle} opacity={barVis} yOffset={(1 - barVis) * 6} />
+                  <div style={{ position: 'relative', width: 310, height: 692 }}>
+                    <div style={{ position: 'relative', width: 310, height: 692, borderRadius: 42, overflow: 'hidden', boxShadow: '0 0 0 1px rgba(255,255,255,0.15)' }}>
+                      <Img src={staticFile('assets/hero-android.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <TouchDot x={155} y={440} at={215} />
+                      <TouchDot x={190} y={510} at={275} />
+                    </div>
+                  </div>
+                  <div style={{ position: 'relative', width: 319, height: 692 }}>
+                    <div style={{ position: 'relative', width: 319, height: 692, borderRadius: 44, overflow: 'hidden', boxShadow: '0 0 0 1px rgba(255,255,255,0.15)' }}>
+                      <Img src={staticFile('assets/hero-iphone.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <TouchDot x={160} y={380} at={240} />
+                      <TouchDot x={150} y={495} at={305} />
+                    </div>
+                  </div>
+                  <MacCursor x={curX} y={190} opacity={barVis} />
+                </>
+              )
+            })()}
           </div>
 
           {/* Shared clipboard toast indicator */}
@@ -532,23 +550,23 @@ const VideoShotView: React.FC<{ shot: VideoShot; dur: number; chapter: string }>
         <div
           style={{
             position: 'absolute',
-            left: 140,
+            left: 130,
             top: shot.menuBar ? 36 : 0,
             bottom: 84,
-            width: sw < 500 ? 740 : 680,
+            width: sw < 500 ? 780 : 780,
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'center',
-            gap: 20,
+            gap: 22,
           }}
         >
-          <div style={{ fontFamily: sans, fontSize: 18, fontWeight: 600, color: c.green }}>{chapter}</div>
+          <div style={{ fontFamily: sans, fontSize: 19, fontWeight: 700, color: c.green, letterSpacing: '0.02em', textTransform: 'uppercase' }}>{chapter}</div>
           {cap && (
             <div style={{ opacity: cap.o, transform: `translateY(${(1 - cap.o) * 10}px)`, display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <div style={{ fontFamily: sans, fontSize: 48, fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1.08, color: c.text }}>
+              <div style={{ fontFamily: sans, fontSize: 52, fontWeight: 800, letterSpacing: '-0.035em', lineHeight: 1.06, color: c.text }}>
                 {cap.title}
               </div>
-              {cap.sub && <div style={{ fontFamily: sans, fontSize: 25, lineHeight: 1.48, color: c.muted }}>{cap.sub}</div>}
+              {cap.sub && <div style={{ fontFamily: sans, fontSize: 25, lineHeight: 1.46, color: c.muted }}>{cap.sub}</div>}
             </div>
           )}
         </div>
@@ -562,9 +580,13 @@ const VideoShotView: React.FC<{ shot: VideoShot; dur: number; chapter: string }>
             transform: `translateY(${(1 - s) * 18}px)`,
           }}
         >
-          <AppWindow width={w} height={h} radius={18} border={shot.border ?? true}>
+          {shot.border ? (
+            <AppWindow width={w} height={h} radius={18} border>
+              <Clip src={shot.src} from={shot.from} rate={shot.rate} width={w} height={h} />
+            </AppWindow>
+          ) : (
             <Clip src={shot.src} from={shot.from} rate={shot.rate} width={w} height={h} />
-          </AppWindow>
+          )}
         </div>
       </AbsoluteFill>
     )
@@ -810,7 +832,7 @@ export const Walkthrough: React.FC<{ bgVariant?: BgVariant }> = ({ bgVariant = '
       <End />
     </Sequence>
     <Chrome />
-    <Music src="audio/walk-music.wav" cues={CUES} base={0.44} under={0.18} total={WALK_FRAMES} fadeOut={60} />
+    <Music src="audio/walk-music.wav" cues={CUES} base={0.56} under={0.24} total={WALK_FRAMES} fadeOut={60} />
     <Sfx hits={HITS} />
     <Voice cues={CUES} />
   </AbsoluteFill>

@@ -67,20 +67,17 @@ export const Backdrop: React.FC<{ glow?: number; variant?: BgVariant }> = ({ var
     const t = 12.0 * 0.045 + sec * 0.022
     const aspect = w / h
 
-    // Pure Twin website #shader palette: deep #131315 ground + vibrant green/cyan clouds (NO gray fog).
+    // Exact Twin website #shader look: deep ink-black left/top pockets + rich emerald-green & cyan clouds on right/center-right.
     const cfg =
       variant === 'nebula'
-        ? { greenAmp: 0.54, cyanAmp: 0.48, leftAmp: 0.24, grain: 0.9 }
-        : { greenAmp: 0.46, cyanAmp: 0.40, leftAmp: 0.20, grain: 0.8 }
+        ? { greenAmp: 0.62, cyanAmp: 0.50, grain: 0.8 }
+        : { greenAmp: 0.56, cyanAmp: 0.44, grain: 0.7 }
 
-    // Positions match ovitrif.com/apps/twin/ #shader (converted from WebGL bottom-up uv to canvas top-down uv)
-    const ax = 0.72 + 0.06 * Math.sin(t * 3.0)
-    const ay = 0.38 - 0.06 * Math.cos(t * 2.0)
-    const bx = 0.88 + 0.05 * Math.cos(t * 2.4)
-    const by = 0.72 - 0.05 * Math.sin(t * 3.1)
-    // Gentle left-side green/cyan balance cloud so wide 16:9 frames stay alive without washing out deep black pockets
-    const cx = 0.20 + 0.05 * Math.sin(t * 1.9 + 1.1)
-    const cy = 0.74 + 0.05 * Math.cos(t * 2.1)
+    // Exact positions from ovitrif.com/apps/twin/ #shader (converted from WebGL bottom-up uv to canvas top-down uv)
+    const ax = 0.68 + 0.05 * Math.sin(t * 2.6)
+    const ay = 0.52 - 0.05 * Math.cos(t * 2.0)
+    const bx = 0.86 + 0.05 * Math.cos(t * 2.2)
+    const by = 0.76 - 0.05 * Math.sin(t * 2.8)
 
     let p = 0
     for (let y = 0; y < h; y++) {
@@ -94,22 +91,22 @@ export const Backdrop: React.FC<{ glow?: number; variant?: BgVariant }> = ({ var
         const wy = fbm(qx * 1.4 - t + 3.7, qy * 1.4 - t + 3.7)
         const field = fbm(qx * 1.8 + wx * 1.6 + t * 0.7, qy * 1.8 + wy * 1.6 - t * 0.4)
 
-        const glowA = smoothstep(0.64, 0.0, Math.hypot(uvX - ax, uvY - ay))
-        const glowB = smoothstep(0.58, 0.0, Math.hypot(uvX - bx, uvY - by))
-        const glowC = smoothstep(0.54, 0.0, Math.hypot(uvX - cx, uvY - cy))
+        // Sculpted contrast curve keeps dark regions truly deep #111113 while clouds bloom rich emerald & cyan
+        const glowA = Math.pow(smoothstep(0.64, 0.0, Math.hypot(uvX - ax, uvY - ay)), 1.25)
+        const glowB = Math.pow(smoothstep(0.56, 0.0, Math.hypot(uvX - bx, uvY - by)), 1.25)
 
-        const fA = 0.35 + 0.65 * field
-        const fB = 0.30 + 0.70 * field
+        const fA = 0.25 + 0.75 * smoothstep(0.18, 0.82, field)
+        const fB = 0.22 + 0.78 * smoothstep(0.18, 0.82, field)
 
-        // Exact website shader RGBs: green (0.24, 0.86, 0.52) & cyan (0.37, 0.78, 0.94) over #131315 (19, 19, 21)
-        const gCloud = glowA * fA * cfg.greenAmp + glowC * fA * (cfg.leftAmp * 0.55)
-        const cCloud = glowB * fB * cfg.cyanAmp + glowC * fB * (cfg.leftAmp * 0.75)
+        // Exact website shader RGBs: emerald green (0.24, 0.86, 0.52) & cyan (0.37, 0.78, 0.94) over deep #111113 (17, 17, 19)
+        const gCloud = glowA * fA * cfg.greenAmp
+        const cCloud = glowB * fB * cfg.cyanAmp
 
         const dither = (hash2(x * 1.13, y * 1.37) - 0.5) * cfg.grain
 
-        const r = 19 + 61.2 * gCloud + 94.35 * cCloud + dither
-        const g = 19 + 219.3 * gCloud + 198.9 * cCloud + dither
-        const b = 21 + 132.6 * gCloud + 239.7 * cCloud + dither
+        const r = 17 + 61.2 * gCloud + 94.35 * cCloud + dither
+        const g = 17 + 219.3 * gCloud + 198.9 * cCloud + dither
+        const b = 19 + 132.6 * gCloud + 239.7 * cCloud + dither
 
         data[p++] = r < 0 ? 0 : r > 255 ? 255 : r
         data[p++] = g < 0 ? 0 : g > 255 ? 255 : g
@@ -289,6 +286,68 @@ export const MacCursor: React.FC<{ x: number; y: number; opacity?: number }> = (
   </svg>
 )
 
+/**
+ * Website-signature two-tone headline: crisp pure-white lead line(s) paired with a single continuous
+ * oblique green-to-cyan gradient punchline (exact match to ovitrif.com/apps/twin/ hero h1).
+ */
+export const HeroTitle: React.FC<{
+  lead: string
+  accent: string
+  size?: number
+  align?: 'left' | 'center'
+  at?: number
+  lineHeight?: number
+}> = ({ lead, accent, size = 68, align = 'left', at = 0, lineHeight = 1.03 }) => {
+  const f = useCurrentFrame()
+  const { fps } = useVideoConfig()
+  const p1 = spring({ frame: f - at, fps, config: { damping: 24, mass: 0.78, stiffness: 155 } })
+  const p2 = spring({ frame: f - (at + 5), fps, config: { damping: 24, mass: 0.78, stiffness: 155 } })
+  return (
+    <div
+      style={{
+        fontFamily: sans,
+        fontSize: size,
+        fontWeight: 800,
+        letterSpacing: '-0.04em',
+        lineHeight,
+        textAlign: align,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: align === 'center' ? 'center' : 'flex-start',
+      }}
+    >
+      <div
+        style={{
+          color: '#ffffff',
+          opacity: Math.min(1, p1 * 1.4),
+          transform: `translateY(${(1 - p1) * 18}px)`,
+        }}
+      >
+        {lead}
+      </div>
+      <div
+        style={{
+          opacity: Math.min(1, p2 * 1.4),
+          transform: `translateY(${(1 - p2) * 18}px)`,
+        }}
+      >
+        <span
+          style={{
+            display: 'inline-block',
+            paddingBottom: '0.06em',
+            backgroundImage: c.headingGradient,
+            WebkitBackgroundClip: 'text',
+            backgroundClip: 'text',
+            color: 'transparent',
+          }}
+        >
+          {accent}
+        </span>
+      </div>
+    </div>
+  )
+}
+
 /** Word-by-word editorial headline with website mint->green->cyan gradient support. */
 export const Words: React.FC<{
   text: string
@@ -317,6 +376,39 @@ export const Words: React.FC<{
 }) => {
   const f = useCurrentFrame()
   const { fps } = useVideoConfig()
+
+  // Apply ONE continuous oblique gradient across the entire heading text element (never restarted per word).
+  if (gradient && Object.keys(accent).length === 0) {
+    const p = spring({ frame: f - at, fps, config: { damping: 24, mass: 0.78, stiffness: 150 } })
+    return (
+      <div
+        style={{
+          textAlign: align,
+          opacity: Math.min(1, p * 1.4),
+          transform: `translateY(${(1 - p) * 18}px)`,
+        }}
+      >
+        <span
+          style={{
+            display: 'inline-block',
+            fontFamily: sans,
+            fontSize: size,
+            fontWeight: weight,
+            letterSpacing: `${tracking}em`,
+            lineHeight,
+            paddingBottom: '0.06em',
+            backgroundImage: c.headingGradient,
+            WebkitBackgroundClip: 'text',
+            backgroundClip: 'text',
+            color: 'transparent',
+          }}
+        >
+          {text}
+        </span>
+      </div>
+    )
+  }
+
   const words = text.split(' ')
   return (
     <div
@@ -338,20 +430,13 @@ export const Words: React.FC<{
         const clean = word.replace(/[.,!?]/g, '')
         const p = spring({ frame: f - (at + i * stagger), fps, config: { damping: 24, mass: 0.75, stiffness: 160 } })
         const col = accent[clean] ?? accent[clean.toLowerCase()] ?? color
-        const useGrad = gradient && !(clean in accent) && !(clean.toLowerCase() in accent)
-        const gradPos = words.length > 1 ? Math.round((i / (words.length - 1)) * 100) : 50
         return (
           <span
             key={i}
             style={{
               display: 'inline-block',
               paddingBottom: '0.06em',
-              color: useGrad ? 'transparent' : col,
-              backgroundImage: useGrad ? c.headingGradient : undefined,
-              backgroundSize: useGrad ? '220% 220%' : undefined,
-              backgroundPosition: useGrad ? `${gradPos}% ${gradPos}%` : undefined,
-              WebkitBackgroundClip: useGrad ? 'text' : undefined,
-              backgroundClip: useGrad ? 'text' : undefined,
+              color: col,
               opacity: Math.min(1, p * 1.4),
               transform: `translateY(${(1 - p) * 18}px)`,
             }}

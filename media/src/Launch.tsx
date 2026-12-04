@@ -7,6 +7,7 @@ import {
   type BgVariant,
   Clip,
   Glint,
+  HeroTitle,
   Lights,
   Logo,
   MacCursor,
@@ -24,6 +25,7 @@ import timing from './timing.json'
 
 const {
   hook: HOOK,
+  tease: TEASE,
   brand: BRAND,
   menubar: MENUBAR,
   pair: PAIR,
@@ -34,15 +36,58 @@ const {
 
 const AT = {
   hook: 0,
-  brand: HOOK,
-  menubar: HOOK + BRAND,
-  pair: HOOK + BRAND + MENUBAR,
-  capture: HOOK + BRAND + MENUBAR + PAIR,
-  cli: HOOK + BRAND + MENUBAR + PAIR + CAPTURE,
-  outro: HOOK + BRAND + MENUBAR + PAIR + CAPTURE + CLI,
+  tease: HOOK,
+  brand: HOOK + TEASE,
+  menubar: HOOK + TEASE + BRAND,
+  pair: HOOK + TEASE + BRAND + MENUBAR,
+  capture: HOOK + TEASE + BRAND + MENUBAR + PAIR,
+  cli: HOOK + TEASE + BRAND + MENUBAR + PAIR + CAPTURE,
+  outro: HOOK + TEASE + BRAND + MENUBAR + PAIR + CAPTURE + CLI,
 }
 
 export const LAUNCH_FRAMES = AT.outro + OUTRO
+
+type FlashItem = {
+  src: string
+  w: number
+  h: number
+  label: string
+  tint: string
+  framed?: boolean
+}
+
+const TEASE_FLASHES: FlashItem[] = [
+  { src: 'footage/stills/pop-devices.png', w: 500, h: 728, label: 'Menu bar popover', tint: c.green },
+  { src: 'footage/stills/pair-qr.png', w: 500, h: 728, label: 'Wireless QR pair', tint: c.cyan },
+  { src: 'footage/stills/capture-recording.png', w: 585, h: 780, label: '60 fps capture', tint: c.green },
+  { src: 'footage/stills/win-devices.png', w: 1060, h: 740, label: 'Detached window', tint: c.cyan, framed: true },
+]
+
+/** Scene 1b: 4 rapid percussion-synced app screenshot flashes right before the Meet Twin reveal. */
+const TeaseScene: React.FC = () => {
+  const f = useCurrentFrame()
+  const len = Math.floor(TEASE / TEASE_FLASHES.length)
+  const i = Math.min(TEASE_FLASHES.length - 1, Math.floor(f / len))
+  const local = f - i * len
+  const flash = interpolate(local, [0, 5], [0.24, 0], { extrapolateRight: 'clamp' })
+  const push = interpolate(local, [0, len], [1.045, 1.0], { extrapolateRight: 'clamp', easing: ease })
+  const item = TEASE_FLASHES[i]
+
+  return (
+    <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center' }}>
+      <div style={{ transform: `scale(${push})`, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 22 }}>
+        {item.framed ? (
+          <AppWindow width={item.w} height={item.h} radius={16}>
+            <Img src={staticFile(item.src)} style={{ width: item.w, height: item.h, display: 'block', objectFit: 'contain' }} />
+          </AppWindow>
+        ) : (
+          <Img src={staticFile(item.src)} style={{ width: item.w, height: item.h, display: 'block', objectFit: 'contain' }} />
+        )}
+      </div>
+      <AbsoluteFill style={{ background: item.tint, opacity: flash, pointerEvents: 'none' }} />
+    </AbsoluteFill>
+  )
+}
 
 /** Scene 1: Live side-by-side Android + iPhone hook with Twin's real single-phone floating title bar. */
 const HookScene: React.FC<{ barVariant: BarVariant }> = ({ barVariant }) => {
@@ -90,22 +135,13 @@ const HookScene: React.FC<{ barVariant: BarVariant }> = ({ barVariant }) => {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, opacity: fade(f, 0, 8, 0.7, 1) }}>
-          <Logo size={42} plate />
-          <span style={{ fontFamily: sans, fontSize: 22, fontWeight: 700, letterSpacing: '-0.02em', color: c.text }}>
+          <Logo size={42} plate={false} />
+          <span style={{ fontFamily: sans, fontSize: 32, fontWeight: 800, letterSpacing: '-0.03em', color: c.text }}>
             Twin
           </span>
         </div>
 
-        <Words
-          text="Control Android and iPhone side by side."
-          size={68}
-          weight={800}
-          at={0}
-          stagger={2}
-          tracking={-0.038}
-          lineHeight={1.04}
-          gradient
-        />
+        <HeroTitle lead="Android & iPhone," accent="driven from your Mac." size={74} at={0} />
 
         <div
           style={{
@@ -305,16 +341,7 @@ const MenuBarScene: React.FC = () => {
           gap: 24,
         }}
       >
-        <Words
-          text="One click in your menu bar."
-          size={58}
-          weight={800}
-          at={2}
-          stagger={2}
-          tracking={-0.036}
-          lineHeight={1.06}
-          gradient
-        />
+        <HeroTitle lead="One play button," accent="in your menu bar." size={58} at={2} lineHeight={1.05} />
         <div
           style={{
             fontFamily: sans,
@@ -420,16 +447,7 @@ const PairScene: React.FC = () => {
           gap: 26,
         }}
       >
-        <Words
-          text="Pair Android in one scan."
-          size={66}
-          weight={800}
-          at={2}
-          stagger={2}
-          tracking={-0.036}
-          lineHeight={1.06}
-          gradient
-        />
+        <HeroTitle lead="Pair Android," accent="in one scan." size={68} at={2} lineHeight={1.05} />
 
         <div
           style={{
@@ -505,16 +523,7 @@ const CaptureScene: React.FC = () => {
           gap: 26,
         }}
       >
-        <Words
-          text="Shoot, record, and trim."
-          size={66}
-          weight={800}
-          at={2}
-          stagger={2}
-          tracking={-0.036}
-          lineHeight={1.06}
-          gradient
-        />
+        <HeroTitle lead="Shoot, record," accent="and trim in place." size={68} at={2} lineHeight={1.05} />
 
         <div
           style={{
@@ -599,16 +608,7 @@ const CliScene: React.FC = () => {
       }}
     >
       <div style={{ maxWidth: 1180, textAlign: 'center' }}>
-        <Words
-          text="Built for scripts and agents."
-          size={62}
-          weight={800}
-          align="center"
-          gradient
-          stagger={2}
-          at={2}
-          tracking={-0.036}
-        />
+        <HeroTitle lead="Built for scripts," accent="and AI agents." size={64} align="center" at={2} lineHeight={1.05} />
       </div>
 
       <div
@@ -818,28 +818,31 @@ const CUES: Cue[] = checkCues(
   LAUNCH_FRAMES,
 )
 
-// Lively Pubkeychain-grade SFX choreography synced to touches, transitions, drops, and actions.
+// Bespoke Twin tactile attention SFX synced to touches, rapid screenshot flashes, reveal, and actions.
+const TEASE_STEP = Math.floor(TEASE / TEASE_FLASHES.length)
 const HITS: Hit[] = [
-  { name: 'tick', at: AT.hook + 32, volume: 0.42 },
-  { name: 'tick', at: AT.hook + 48, volume: 0.42 },
-  { name: 'tick', at: AT.hook + 96, volume: 0.34 },
-  { name: 'rise', at: AT.brand - 34, volume: 0.42 },
-  { name: 'impact', at: AT.brand + 1, volume: 0.78 },
-  { name: 'shimmer', at: AT.brand + 16, volume: 0.48 },
-  { name: 'whoosh', at: AT.menubar - 5, volume: 0.46 },
-  { name: 'hit', at: AT.menubar + 14, volume: 0.44 },
-  { name: 'whoosh', at: AT.pair - 5, volume: 0.46 },
-  { name: 'hit', at: AT.pair + 44, volume: 0.44 },
-  { name: 'whoosh', at: AT.capture - 5, volume: 0.46 },
-  { name: 'shutter', at: AT.capture + 66, volume: 0.62 },
-  { name: 'tick', at: AT.capture + 114, volume: 0.38 },
-  { name: 'tick', at: AT.capture + 150, volume: 0.38 },
-  { name: 'whoosh', at: AT.cli - 5, volume: 0.46 },
-  { name: 'tick', at: AT.cli + 34, volume: 0.38 },
-  { name: 'tick', at: AT.cli + 114, volume: 0.38 },
-  { name: 'tick', at: AT.cli + 190, volume: 0.38 },
-  { name: 'impact', at: AT.outro + 1, volume: 0.66 },
-  { name: 'shimmer', at: AT.outro + 12, volume: 0.50 },
+  { name: 'tap', at: AT.hook + 32, volume: 0.44 },
+  { name: 'tap', at: AT.hook + 48, volume: 0.44 },
+  { name: 'tap', at: AT.hook + 96, volume: 0.36 },
+  { name: 'ping1', at: AT.tease, volume: 0.68 },
+  { name: 'ping2', at: AT.tease + TEASE_STEP, volume: 0.70 },
+  { name: 'ping3', at: AT.tease + TEASE_STEP * 2, volume: 0.74 },
+  { name: 'ping4', at: AT.tease + TEASE_STEP * 3, volume: 0.78 },
+  { name: 'reveal', at: AT.brand + 1, volume: 0.80 },
+  { name: 'slide', at: AT.menubar - 5, volume: 0.48 },
+  { name: 'tap', at: AT.menubar + 14, volume: 0.42 },
+  { name: 'slide', at: AT.pair - 5, volume: 0.48 },
+  { name: 'tap', at: AT.pair + 44, volume: 0.44 },
+  { name: 'slide', at: AT.capture - 5, volume: 0.48 },
+  { name: 'shutter', at: AT.capture + 66, volume: 0.64 },
+  { name: 'tap', at: AT.capture + 114, volume: 0.40 },
+  { name: 'tap', at: AT.capture + 150, volume: 0.40 },
+  { name: 'slide', at: AT.cli - 5, volume: 0.48 },
+  { name: 'tap', at: AT.cli + 34, volume: 0.42 },
+  { name: 'tap', at: AT.cli + 114, volume: 0.42 },
+  { name: 'tap', at: AT.cli + 190, volume: 0.42 },
+  { name: 'reveal', at: AT.outro + 1, volume: 0.64 },
+  { name: 'chime', at: AT.outro + 12, volume: 0.56 },
 ]
 
 export type LaunchProps = {
@@ -852,6 +855,9 @@ export const Launch: React.FC<LaunchProps> = ({ bgVariant = 'website', barVarian
     <Backdrop glow={0.95} variant={bgVariant} />
     <Sequence from={AT.hook} durationInFrames={HOOK}>
       <HookScene barVariant={barVariant} />
+    </Sequence>
+    <Sequence from={AT.tease} durationInFrames={TEASE}>
+      <TeaseScene />
     </Sequence>
     <Sequence from={AT.brand} durationInFrames={BRAND}>
       <BrandScene />
