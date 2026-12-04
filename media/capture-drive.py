@@ -132,7 +132,7 @@ def frames_to_webm(rec_dir: Path, out_webm: Path) -> None:
     lines.append(f"file '{frames[n - 1]}'")
     concat_file.write_text("\n".join(lines) + "\n")
 
-    vf = "scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=30,format=yuva420p"
+    vf = "scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709,fps=30,format=yuva420p"
     cmd = [
         "ffmpeg",
         "-y",
@@ -148,10 +148,14 @@ def frames_to_webm(rec_dir: Path, out_webm: Path) -> None:
         "libvpx-vp9",
         "-pix_fmt",
         "yuva420p",
-        "-crf",
-        "8",
-        "-b:v",
-        "0",
+        "-lossless",
+        "1",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
         "-deadline",
         "good",
         "-cpu-used",

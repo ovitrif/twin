@@ -127,6 +127,15 @@ async function main() {
         cur.style.opacity = '1'
         cur.style.zIndex = '60'
       }
+      // Strip wide blurry dark drop shadows so transparent video silhouettes have zero muddy shadow halos.
+      const style = document.createElement('style')
+      style.textContent = `
+        #capture-demo .cap-bar { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1) !important; }
+        #capture-demo .cap-pop,
+        #capture-demo .cap-toast,
+        #capture-demo .cap-phone { box-shadow: none !important; filter: none !important; }
+      `
+      document.head.appendChild(style)
       window.scrollTo(0, 0)
     })
 
@@ -301,15 +310,19 @@ async function main() {
           '-i',
           listPath,
           '-vf',
-          'fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuva420p',
+          'fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709,format=yuva420p',
           '-c:v',
           'libvpx-vp9',
           '-pix_fmt',
           'yuva420p',
-          '-crf',
-          '8',
-          '-b:v',
-          '0',
+          '-lossless',
+          '1',
+          '-colorspace',
+          'bt709',
+          '-color_primaries',
+          'bt709',
+          '-color_trc',
+          'bt709',
           '-deadline',
           'good',
           '-cpu-used',

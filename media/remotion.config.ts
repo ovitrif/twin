@@ -14,22 +14,23 @@ const shell = fs.existsSync(playwright)
   : undefined
 
 Config.setBrowserExecutable(process.env.REMOTION_CHROME ?? shell ?? null)
+Config.setScale(1.5) // 2880x1620 Retina QHD+ — preserves 2x Retina footage sharpness cleanly
 Config.setVideoImageFormat('png')
 Config.setCodec('h264')
 Config.setPixelFormat('yuv420p')
 Config.setColorSpace('bt709')
-Config.setCrf(12)
+Config.setCrf(10)
 Config.setX264Preset('slow')
 Config.setConcurrency(8)
 
-// Inject x264 aq-mode=3 + faststart so first-gen renders are clean, web-ready, and artifact-free.
+// Bias x264 toward dark-surface precision (no-dct-decimate=1 prevents dark-grey gradient flattening).
 Config.overrideFfmpegCommand(({ type, args }) => {
   if (type !== 'stitcher') return args
   const outIdx = args.length - 1
   return [
     ...args.slice(0, outIdx),
     '-x264-params',
-    'aq-mode=3:aq-strength=0.9:deblock=-1,-1',
+    'aq-mode=3:aq-strength=1.1:deblock=-1,-1:no-dct-decimate=1',
     '-movflags',
     '+faststart',
     args[outIdx],
