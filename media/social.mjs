@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 /**
  * Generate Twin's 5 Product Hunt / social gallery slides (1270x760 @2x = 2540x1520)
- * using Playwright Chromium and real 2x Retina Twin captures.
+ * matching the latest Twin website & 4K launch video visual direction:
+ * - Domain-warped emerald-green & cyan website clouds over deep #111113 obsidian
+ * - Website two-tone pure-white lead + strictly two-color oblique gradient punchlines with layered depth shadow
+ * - Bright semi-transparent white supporting copy (zero muddy gray)
+ * - Real 28px single-phone mirror top bar, aligned menu bar popover beak, and shadow-free Capture stills
  */
 import fs from 'node:fs'
 import os from 'node:os'
@@ -44,14 +48,79 @@ const TWIN_SVG = (size = 24) => `
   <path d="M3 16.5c1.4 0 2.5 1.1 2.5 2.5" stroke="#3ddc84"/>
 </svg>`
 
+const CURSOR_SVG = `
+<svg width="20" height="20" viewBox="0 0 24 24" style="position:absolute; left:142px; top:160px; filter:drop-shadow(0 2px 3px rgba(0,0,0,0.5)); z-index:20;">
+  <path d="M5 3.2L5 18.6L8.9 14.9L11.7 20.6L14.2 19.4L11.4 13.7L16.8 13.7L5 3.2Z" fill="#111113" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/>
+</svg>`
+
+const CLOUD_SCRIPT = `
+<script>
+(() => {
+  const cv = document.getElementById('clouds');
+  if (!cv) return;
+  const ctx = cv.getContext('2d');
+  const w = cv.width, h = cv.height;
+  const img = ctx.createImageData(w, h);
+  const data = img.data;
+  const fract = (x) => x - Math.floor(x);
+  const hash2 = (x, y) => fract(Math.sin(x * 127.1 + y * 311.7) * 43758.5453123);
+  const smoothstep = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+  const noise2 = (px, py) => {
+    const ix = Math.floor(px), iy = Math.floor(py);
+    const fx = px - ix, fy = py - iy;
+    const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+    const a = hash2(ix, iy), b = hash2(ix + 1, iy), c0 = hash2(ix, iy + 1), d = hash2(ix + 1, iy + 1);
+    return a + (b - a) * ux + (c0 - a) * uy + (a - b - c0 + d) * ux * uy;
+  };
+  const fbm = (px, py) => {
+    let v = 0, a = 0.5, x = px, y = py;
+    for (let i = 0; i < 5; i++) { v += a * noise2(x, y); x *= 2.03; y *= 2.03; a *= 0.5; }
+    return v;
+  };
+  const seed = Number(cv.dataset.seed || '0');
+  const t = 0.54 + seed * 0.22;
+  const aspect = w / h;
+  const ax = 0.68 + 0.05 * Math.sin(t * 2.6);
+  const ay = 0.50 - 0.05 * Math.cos(t * 2.0);
+  const bx = 0.86 + 0.05 * Math.cos(t * 2.2);
+  const by = 0.76 - 0.05 * Math.sin(t * 2.8);
+  let p = 0;
+  for (let y = 0; y < h; y++) {
+    const uvY = y / h;
+    for (let x = 0; x < w; x++) {
+      const uvX = x / w;
+      const qx = uvX * aspect, qy = 1.0 - uvY;
+      const wx = fbm(qx * 1.4 + t, qy * 1.4 + t);
+      const wy = fbm(qx * 1.4 - t + 3.7, qy * 1.4 - t + 3.7);
+      const field = fbm(qx * 1.8 + wx * 1.6 + t * 0.7, qy * 1.8 + wy * 1.6 - t * 0.4);
+      const glowA = Math.pow(smoothstep(0.64, 0.0, Math.hypot(uvX - ax, uvY - ay)), 1.25);
+      const glowB = Math.pow(smoothstep(0.56, 0.0, Math.hypot(uvX - bx, uvY - by)), 1.25);
+      const fA = 0.25 + 0.75 * smoothstep(0.18, 0.82, field);
+      const fB = 0.22 + 0.78 * smoothstep(0.18, 0.82, field);
+      const gCloud = glowA * fA * 0.56;
+      const cCloud = glowB * fB * 0.44;
+      const dither = (hash2(x * 1.13, y * 1.37) - 0.5) * 0.7;
+      const r = 17 + 61.2 * gCloud + 94.35 * cCloud + dither;
+      const g = 17 + 219.3 * gCloud + 198.9 * cCloud + dither;
+      const b = 19 + 132.6 * gCloud + 239.7 * cCloud + dither;
+      data[p++] = r < 0 ? 0 : r > 255 ? 255 : r;
+      data[p++] = g < 0 ? 0 : g > 255 ? 255 : g;
+      data[p++] = b < 0 ? 0 : b > 255 ? 255 : b;
+      data[p++] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+})();
+</script>`
+
 const BASE_CSS = `
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body {
   width: 1270px;
   height: 760px;
   overflow: hidden;
-  background: #0b0c0e;
-  color: #f2f3f5;
+  background: #111113;
+  color: #ffffff;
   font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
@@ -60,61 +129,98 @@ html, body {
   width: 1270px;
   height: 760px;
   overflow: hidden;
-  background:
-    radial-gradient(125% 95% at 52% -12%, rgba(94, 200, 240, 0.09), transparent 72%),
-    radial-gradient(120% 95% at 14% 110%, rgba(61, 220, 132, 0.08), transparent 70%),
-    linear-gradient(155deg, #0d1014 0%, #090b0d 54%, #0b0e13 100%);
+  background: #111113;
+}
+#clouds {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 .brand-row {
   display: flex;
   align-items: center;
-  gap: 14px;
-}
-.logo-plate {
-  width: 50px;
-  height: 50px;
-  border-radius: 13px;
-  background: linear-gradient(180deg, #252730 0%, #16181e 100%);
-  border: 1px solid rgba(255,255,255,0.12);
-  box-shadow: 0 12px 30px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.12);
-  display: grid;
-  place-items: center;
+  gap: 12px;
 }
 .brand-name {
   font-size: 28px;
   font-weight: 800;
   letter-spacing: -0.03em;
+  color: #ffffff;
+}
+.lead {
+  color: #ffffff;
+  text-shadow: 0 6px 22px rgba(0, 0, 0, 0.55);
 }
 .grad {
-  background: linear-gradient(96deg, #3ddc84 0%, #5ec8f0 100%);
+  display: inline-block;
+  padding-bottom: 0.06em;
+  background-image: linear-gradient(115deg, #3ddc84 0%, #5ec8f0 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.62)) drop-shadow(0 0 26px rgba(61, 220, 132, 0.24));
 }
+.muted { color: rgba(255, 255, 255, 0.80); }
+.dim { color: rgba(255, 255, 255, 0.66); }
 .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace; }
 .header {
   position: absolute;
-  left: 72px;
-  right: 72px;
-  top: 44px;
+  left: 64px;
+  right: 64px;
+  top: 38px;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 24px;
+  z-index: 2;
 }
 .header h1 {
-  font-size: 36px;
+  font-size: 38px;
   font-weight: 800;
-  letter-spacing: -0.035em;
-  line-height: 1.08;
+  letter-spacing: -0.038em;
+  line-height: 1.06;
 }
 .hints {
   display: flex;
-  gap: 24px;
-  font-size: 16px;
-  font-weight: 500;
-  color: #9fa2aa;
+  gap: 22px;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.78);
   white-space: nowrap;
+}
+.titlebar {
+  position: absolute;
+  top: -31px;
+  left: 0;
+  width: 268px;
+  height: 25px;
+  border-radius: 8px;
+  background: rgba(42, 42, 46, 0.9);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.titlebar .dots {
+  position: absolute;
+  left: 9px;
+  display: flex;
+  gap: 7px;
+}
+.titlebar .dots span {
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+}
+.titlebar .t {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.80);
 }
 .menubar {
   position: absolute;
@@ -122,32 +228,13 @@ html, body {
   right: 0;
   top: 0;
   height: 32px;
-  background: rgba(18, 19, 22, 0.9);
-  border-bottom: 1px solid rgba(255,255,255,0.08);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 20px;
-  font-size: 13px;
-  color: rgba(242,243,245,0.84);
-}
-.menubar .left, .menubar .right {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-}
-.menubar .tray {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 22px;
-  border-radius: 6px;
-  background: rgba(255,255,255,0.14);
-  border: 1px solid rgba(255,255,255,0.18);
+  background: rgba(28, 28, 31, 0.88);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  z-index: 10;
 }
 `
 
-const wrapHtml = (body) => `<!doctype html>
+const wrapHtml = (seed, body) => `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
@@ -156,7 +243,13 @@ const wrapHtml = (body) => `<!doctype html>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>${BASE_CSS}</style>
 </head>
-<body>${body}</body>
+<body>
+  <div class="canvas">
+    <canvas id="clouds" width="508" height="304" data-seed="${seed}"></canvas>
+    ${body}
+  </div>
+  ${CLOUD_SCRIPT}
+</body>
 </html>`
 
 function buildSlides() {
@@ -168,204 +261,191 @@ function buildSlides() {
   const capRec = dataUri(path.join(STILLS, 'capture-recording.png'))
   const capRecent = dataUri(path.join(STILLS, 'capture-recent.png'))
 
-  // 1. Hero: Side-by-side Android & iPhone live control
-  const ph1 = wrapHtml(`
-  <div class="canvas">
-    <div style="position:absolute; left:72px; top:0; bottom:0; width:540px; display:flex; flex-direction:column; justify-content:center; gap:24px;">
+  // 1. Hero: Side-by-side Android & iPhone live control + real single-phone top bar
+  const ph1 = wrapHtml(0, `
+    <div style="position:absolute; left:68px; top:0; bottom:0; width:560px; display:flex; flex-direction:column; justify-content:center; gap:22px; z-index:2;">
       <div class="brand-row">
-        <div class="logo-plate">${TWIN_SVG(30)}</div>
+        ${TWIN_SVG(34)}
         <span class="brand-name">Twin</span>
       </div>
-      <h1 style="font-size:56px; font-weight:800; letter-spacing:-0.04em; line-height:1.04;">
-        Android &amp; iPhone,<br><span class="grad">driven from your Mac.</span>
+      <h1 style="font-size:56px; font-weight:800; letter-spacing:-0.04em; line-height:1.03;">
+        <span class="lead">Android &amp; iPhone,</span><br><span class="grad">driven from your Mac.</span>
       </h1>
-      <p style="font-size:19px; line-height:1.5; color:#9fa2aa;">
-        Live touch, keyboard, and shared clipboard side by side from your menu bar at 60+ fps. Nothing installed on either phone.
+      <p class="muted" style="font-size:20px; line-height:1.46;">
+        Live touch, typing, and shared clipboard side by side in one borderless window.
       </p>
-      <div class="mono" style="background:#111216; border:1px solid rgba(255,255,255,0.10); border-radius:12px; padding:18px 20px; font-size:14.5px; line-height:1.75; box-shadow:0 18px 44px rgba(0,0,0,0.45);">
-        <div><span style="color:#3ddc84;">$</span> twin app</div>
-        <div style="color:#9fa2aa; padding-left:18px;">Android Wi-Fi and iPhone USB ready in menu bar</div>
-        <div style="margin-top:6px;"><span style="color:#5ec8f0;">$</span> twin shot both</div>
-        <div style="color:#5ec8f0; padding-left:18px;">~/Downloads/qa/2026-12-03/18.04.12 both.png</div>
+      <div class="mono" style="background:linear-gradient(180deg,#2a2a2c 0%,#1f1f21 60%,#1b1b1d 100%); border:1px solid rgba(255,255,255,0.10); border-radius:13px; padding:16px 20px; font-size:14.5px; line-height:1.72; box-shadow:inset 0 1px 0 rgba(225,230,245,0.16), 0 12px 30px rgba(0,0,0,0.42);">
+        <div><span style="color:#3ddc84;">$</span> twin shot both</div>
+        <div style="color:#5ec8f0; padding-left:18px;">~/Downloads/qa/2026-12-04/18.04.12 both.png</div>
+        <div style="margin-top:6px;"><span style="color:#5ec8f0;">$</span> twin iphone ui --json</div>
+        <div class="muted" style="padding-left:18px;">[{ "role": "Button", "label": "Send" }]</div>
       </div>
-      <div style="display:flex; gap:26px; font-size:15px; font-weight:500; color:#8e9199; padding-top:4px;">
-        <span style="color:#3ddc84;">Apple silicon</span>
+      <div style="display:flex; gap:24px; font-size:15.5px; font-weight:600; padding-top:14px; border-top:1px solid rgba(255,255,255,0.14);">
+        <span style="color:#3ddc84;">iOS and Android</span>
         <span style="color:#5ec8f0;">USB and Wi-Fi</span>
-        <span>MIT open source</span>
+        <span class="muted">60+ FPS</span>
+        <span class="muted">Open Source</span>
       </div>
     </div>
 
-    <div style="position:absolute; right:64px; top:82px; display:flex; gap:16px; align-items:center;">
-      <div style="width:268px; height:596px; border-radius:36px; overflow:hidden; box-shadow:0 32px 84px rgba(0,0,0,0.75), 0 0 0 1px rgba(255,255,255,0.14);">
-        <img src="${android}" style="width:100%; height:100%; object-fit:cover;">
+    <div style="position:absolute; right:58px; top:98px; display:flex; gap:14px; align-items:center; z-index:2;">
+      <div style="position:relative; width:268px; height:596px;">
+        <div class="titlebar">
+          <div class="dots">
+            <span style="background:#ff5e57;"></span>
+            <span style="background:#ffbd2e;"></span>
+            <span style="background:#29c740;"></span>
+          </div>
+          <span class="t">Pixel 10 Pro</span>
+        </div>
+        <div style="width:268px; height:596px; border-radius:36px; overflow:hidden; box-shadow:0 0 0 1px rgba(255,255,255,0.16);">
+          <img src="${android}" style="width:100%; height:100%; object-fit:cover;">
+        </div>
+        ${CURSOR_SVG}
       </div>
-      <div style="width:276px; height:596px; border-radius:38px; overflow:hidden; box-shadow:0 32px 84px rgba(0,0,0,0.75), 0 0 0 1px rgba(255,255,255,0.14);">
+      <div style="width:276px; height:596px; border-radius:38px; overflow:hidden; box-shadow:0 0 0 1px rgba(255,255,255,0.16);">
         <img src="${iphone}" style="width:100%; height:100%; object-fit:cover;">
       </div>
-    </div>
-  </div>`)
+    </div>`)
 
   // 2. Wireless QR Android pairing
-  const ph2 = wrapHtml(`
-  <div class="canvas">
-    <div style="position:absolute; left:86px; top:0; bottom:0; width:560px; display:flex; flex-direction:column; justify-content:center; gap:24px;">
+  const ph2 = wrapHtml(1, `
+    <div style="position:absolute; left:76px; top:0; bottom:0; width:580px; display:flex; flex-direction:column; justify-content:center; gap:24px; z-index:2;">
       <div class="brand-row" style="gap:10px;">
         ${TWIN_SVG(24)}
-        <span style="font-size:18px; font-weight:700; color:#9fa2aa;">Wireless pairing</span>
+        <span style="font-size:17px; font-weight:700; color:#3ddc84; letter-spacing:0.02em; text-transform:uppercase;">Wireless pairing</span>
       </div>
-      <h1 style="font-size:54px; font-weight:800; letter-spacing:-0.04em; line-height:1.05;">
-        Pair Android over<br><span class="grad">Wi-Fi in one scan.</span>
+      <h1 style="font-size:58px; font-weight:800; letter-spacing:-0.04em; line-height:1.04;">
+        <span class="lead">Pair Android,</span><br><span class="grad">in one scan.</span>
       </h1>
-      <p style="font-size:19px; line-height:1.52; color:#9fa2aa;">
-        Point your camera from Android Wireless debugging. Twin handles mDNS discovery, adb pair, adb connect, and automatic reconnects when Wi-Fi drops.
+      <p class="muted" style="font-size:21px; line-height:1.46;">
+        Point your camera once from Wireless debugging. Twin handles discovery and stays connected over Wi-Fi.
       </p>
-      <div style="display:flex; gap:28px; margin-top:8px; padding-top:20px; border-top:1px solid rgba(255,255,255,0.09); font-size:16px; font-weight:500;">
+      <div style="display:flex; gap:28px; margin-top:6px; padding-top:20px; border-top:1px solid rgba(255,255,255,0.14); font-size:16.5px; font-weight:600;">
         <span style="color:#3ddc84;">mDNS discovery</span>
         <span style="color:#5ec8f0;">Auto-reconnect</span>
-        <span style="color:#9fa2aa;">Bundled adb</span>
+        <span class="muted">Bundled adb</span>
       </div>
     </div>
 
-    <div style="position:absolute; right:116px; top:76px; width:416px; height:608px; filter:drop-shadow(0 30px 72px rgba(0,0,0,0.72));">
+    <div style="position:absolute; right:112px; top:76px; width:416px; height:608px; z-index:2;">
       <img src="${pairQr}" style="width:100%; height:100%; object-fit:contain;">
-    </div>
-  </div>`)
+    </div>`)
 
-  // 3. Built-in Capture bar, 60 fps recordings & glass popovers (floating directly on canvas, zero wrapper cards)
-  const ph3 = wrapHtml(`
-  <div class="canvas">
-    <div class="header" style="left:54px; right:54px; top:30px;">
-      <h1 style="font-size:35px;">Shoot, record, and trim in place.</h1>
+  // 3. Built-in Capture bar, 60 fps recordings & glass popovers (true alpha-transparent silhouettes)
+  const ph3 = wrapHtml(2, `
+    <div class="header" style="left:58px; right:58px; top:30px;">
+      <h1 style="font-size:38px;"><span class="lead">Shoot, record, </span><span class="grad">and trim in place.</span></h1>
       <div class="hints">
-        <span>Phone-res PNG</span>
-        <span>60 fps H.264 MP4</span>
+        <span style="color:#3ddc84;">Phone-res PNG</span>
+        <span style="color:#5ec8f0;">60 fps MP4</span>
         <span>No screen permission</span>
       </div>
     </div>
 
-    <div style="position:absolute; left:40px; right:40px; top:84px; bottom:18px; display:flex; justify-content:center; gap:52px; align-items:flex-start;">
-      <div style="display:flex; flex-direction:column; align-items:center; gap:6px; height:100%;">
-        <img src="${capRec}" style="height:630px; width:auto; display:block; filter:drop-shadow(0 26px 54px rgba(0,0,0,0.62));">
-        <div style="font-size:14.5px; font-weight:500; color:#9fa2aa; margin-top:auto;">Red outer ring stays out of the video with live touch dots</div>
+    <div style="position:absolute; left:40px; right:40px; top:94px; bottom:24px; display:flex; justify-content:center; gap:56px; align-items:flex-start; z-index:2;">
+      <div style="display:flex; flex-direction:column; align-items:center; gap:10px; height:100%;">
+        <img src="${capRec}" style="height:604px; width:auto; display:block;">
+        <div class="muted" style="font-size:15px; font-weight:500;">Live touch dots with outer recording ring</div>
       </div>
 
-      <div style="display:flex; flex-direction:column; align-items:center; gap:6px; height:100%;">
-        <img src="${capRecent}" style="height:630px; width:auto; display:block; filter:drop-shadow(0 26px 54px rgba(0,0,0,0.62));">
-        <div style="font-size:14.5px; font-weight:500; color:#9fa2aa; margin-top:auto;">Recent captures popover, saved thumbnail toast, and inline trim</div>
+      <div style="display:flex; flex-direction:column; align-items:center; gap:10px; height:100%;">
+        <img src="${capRecent}" style="height:604px; width:auto; display:block;">
+        <div class="muted" style="font-size:15px; font-weight:500;">Recent captures, drag-out toast, and inline trim</div>
       </div>
-    </div>
-  </div>`)
+    </div>`)
 
   // 4. Scriptable CLI for terminals & AI agents
-  const ph4 = wrapHtml(`
-  <div class="canvas">
+  const ph4 = wrapHtml(3, `
     <div class="header">
-      <h1>Scriptable CLI for AI agents.</h1>
+      <h1><span class="lead">Built for scripts, </span><span class="grad">and AI agents.</span></h1>
       <div class="hints">
-        <span>Local capture socket</span>
-        <span>VoiceOver UI tree</span>
-        <span>Linux Android CLI</span>
+        <span style="color:#3ddc84;">Local socket</span>
+        <span style="color:#5ec8f0;">iPhone UI tree</span>
+        <span>macOS and Linux</span>
       </div>
     </div>
 
-    <div style="position:absolute; left:72px; right:72px; top:118px; border-radius:16px; overflow:hidden; background:#111216; border:1px solid rgba(255,255,255,0.11); box-shadow:0 34px 90px rgba(0,0,0,0.72);">
-      <div style="height:38px; background:rgba(255,255,255,0.03); border-bottom:1px solid rgba(255,255,255,0.08); position:relative; display:flex; align-items:center; justify-content:center;">
+    <div style="position:absolute; left:64px; right:64px; top:112px; border-radius:16px; overflow:hidden; background:linear-gradient(180deg,#2a2a2c 0%,#1f1f21 60%,#1b1b1d 100%); border:1px solid rgba(255,255,255,0.11); box-shadow:inset 0 1px 0 rgba(225,230,245,0.18), 0 18px 46px rgba(0,0,0,0.48); z-index:2;">
+      <div style="height:38px; background:rgba(0,0,0,0.22); border-bottom:1px solid rgba(255,255,255,0.08); position:relative; display:flex; align-items:center; justify-content:center;">
         <div style="position:absolute; left:16px; display:flex; gap:8px;">
           <span style="width:11px; height:11px; border-radius:6px; background:#ff5f57;"></span>
           <span style="width:11px; height:11px; border-radius:6px; background:#febc2e;"></span>
           <span style="width:11px; height:11px; border-radius:6px; background:#28c840;"></span>
         </div>
-        <span class="mono" style="font-size:13px; color:#6c7079;">twin cli</span>
+        <span class="mono dim" style="font-size:13px;">twin cli</span>
       </div>
 
-      <div class="mono" style="padding:26px 32px 28px; font-size:17px; line-height:1.72;">
+      <div class="mono" style="padding:28px 34px 30px; font-size:17.5px; line-height:1.76;">
         <div><span style="color:#3ddc84;">$</span> twin status --json</div>
-        <div style="color:#9fa2aa; padding-left:20px; font-size:15px;">{"android":[{"model":"Pixel 10 Pro","wifi":true,"os":"16"}],"iphone":[{"name":"iPhone","os":"27"}]}</div>
+        <div class="muted" style="padding-left:20px; font-size:15.5px;">{"android":[{"model":"Pixel 10 Pro","wifi":true,"os":"16"}],"iphone":[{"name":"iPhone","os":"27"}]}</div>
 
         <div style="margin-top:14px;"><span style="color:#3ddc84;">$</span> twin shot both</div>
-        <div style="color:#5ec8f0; padding-left:20px;">~/Downloads/qa/2026-12-03/18.04.12 both.png</div>
+        <div style="color:#5ec8f0; padding-left:20px;">~/Downloads/qa/2026-12-04/18.04.12 both.png</div>
 
         <div style="margin-top:14px;"><span style="color:#3ddc84;">$</span> twin record start both &amp;&amp; sleep 6 &amp;&amp; twin record stop</div>
-        <div style="color:#5ec8f0; padding-left:20px;">~/Downloads/qa/2026-12-03/18.04.19 both.mp4</div>
+        <div style="color:#5ec8f0; padding-left:20px;">~/Downloads/qa/2026-12-04/18.04.19 both.mp4</div>
 
         <div style="margin-top:14px;"><span style="color:#5ec8f0;">$</span> twin iphone ui --json</div>
-        <div style="color:#9fa2aa; padding-left:20px; font-size:15.5px;">
-          <div>[{ <span style="color:#3ddc84;">"role"</span>: <span style="color:#f2f3f5;">"Header"</span>, <span style="color:#3ddc84;">"label"</span>: <span style="color:#f2f3f5;">"Savings"</span> },</div>
-          <div>&nbsp;{ <span style="color:#3ddc84;">"role"</span>: <span style="color:#f2f3f5;">"Button"</span>, <span style="color:#3ddc84;">"label"</span>: <span style="color:#f2f3f5;">"Send"</span>, <span style="color:#3ddc84;">"id"</span>: <span style="color:#f2f3f5;">"send_btn"</span> },</div>
-          <div>&nbsp;{ <span style="color:#3ddc84;">"role"</span>: <span style="color:#f2f3f5;">"Button"</span>, <span style="color:#3ddc84;">"label"</span>: <span style="color:#f2f3f5;">"Receive"</span>, <span style="color:#3ddc84;">"id"</span>: <span style="color:#f2f3f5;">"recv_btn"</span> }]</div>
+        <div class="muted" style="padding-left:20px; font-size:16px;">
+          <div>[{ <span style="color:#3ddc84;">"role"</span>: <span style="color:#ffffff;">"Header"</span>, <span style="color:#3ddc84;">"label"</span>: <span style="color:#ffffff;">"Savings"</span> },</div>
+          <div>&nbsp;{ <span style="color:#3ddc84;">"role"</span>: <span style="color:#ffffff;">"Button"</span>, <span style="color:#3ddc84;">"label"</span>: <span style="color:#ffffff;">"Send"</span>, <span style="color:#3ddc84;">"id"</span>: <span style="color:#ffffff;">"send_btn"</span> },</div>
+          <div>&nbsp;{ <span style="color:#3ddc84;">"role"</span>: <span style="color:#ffffff;">"Button"</span>, <span style="color:#3ddc84;">"label"</span>: <span style="color:#ffffff;">"Receive"</span>, <span style="color:#3ddc84;">"id"</span>: <span style="color:#ffffff;">"recv_btn"</span> }]</div>
         </div>
       </div>
     </div>
 
-    <div style="position:absolute; left:72px; right:72px; bottom:42px; display:grid; grid-template-columns:repeat(3, 1fr); gap:28px;">
-      <div style="border-top:1px solid rgba(255,255,255,0.1); padding-top:14px;">
-        <div style="font-size:16px; font-weight:600; color:#f2f3f5;">Drive open mirrors from scripts</div>
-        <div style="font-size:14px; color:#9fa2aa; margin-top:4px;">Take screenshots and MP4s via local Unix socket.</div>
-      </div>
-      <div style="border-top:1px solid rgba(255,255,255,0.1); padding-top:14px;">
-        <div style="font-size:16px; font-weight:600; color:#f2f3f5;">Read iPhone accessibility trees</div>
-        <div style="font-size:14px; color:#9fa2aa; margin-top:4px;">Walks VoiceOver elements over USB with zero phone apps.</div>
-      </div>
-      <div style="border-top:1px solid rgba(255,255,255,0.1); padding-top:14px;">
-        <div style="font-size:16px; font-weight:600; color:#f2f3f5;">Zero-friction QA and CI</div>
-        <div style="font-size:14px; color:#9fa2aa; margin-top:4px;">Works alongside Claude Code, Codex, and shell loops.</div>
-      </div>
-    </div>
-  </div>`)
+    <div style="position:absolute; left:64px; right:64px; bottom:46px; display:flex; justify-content:space-between; border-top:1px solid rgba(255,255,255,0.14); padding-top:18px; font-size:17px; font-weight:600; z-index:2;">
+      <span style="color:#3ddc84;">Captures over local socket</span>
+      <span style="color:#5ec8f0;">VoiceOver UI tree over USB</span>
+      <span class="muted">Ready for Claude Code, Codex, and CI</span>
+    </div>`)
 
-  // 5. Menu bar popover & detached window mode
-  const ph5 = wrapHtml(`
-  <div class="canvas">
+  // 5. Menu bar popover (aligned tray icon over beak) & detached window mode
+  const popLeft = 398
+  const popW = 356
+  const trayX = popLeft + popW / 2
+  const ph5 = wrapHtml(4, `
     <div class="menubar">
-      <div class="left">
-        <span style="font-weight:700; color:#f2f3f5;">Twin</span>
-        <span style="color:#9fa2aa;">Devices</span>
-        <span style="color:#9fa2aa;">Capture</span>
-        <span style="color:#9fa2aa;">Window</span>
-      </div>
-      <div class="right">
-        <div class="tray">${TWIN_SVG(16)}</div>
-        <span>Thu 18:04</span>
-      </div>
-    </div>
-
-    <div style="position:absolute; left:58px; top:32px; bottom:0; width:304px; display:flex; flex-direction:column; justify-content:center; gap:20px;">
-      <h1 style="font-size:44px; font-weight:800; letter-spacing:-0.038em; line-height:1.06;">
-        Always one<br><span class="grad">click away.</span>
-      </h1>
-      <p style="font-size:17px; line-height:1.52; color:#9fa2aa;">
-        Launch physical phones side by side, start Android emulators, or control running iOS simulators from your menu bar.
-      </p>
-      <div style="border-top:1px solid rgba(255,255,255,0.09); padding-top:16px; margin-top:6px;">
-        <div style="font-size:16px; font-weight:600; color:#f2f3f5;">Detached window mode</div>
-        <div style="font-size:14.5px; color:#9fa2aa; margin-top:4px; line-height:1.45;">
-          Pop the tray into a standard macOS window with a sidebar anytime.
+      <div style="position:absolute; left:${trayX - 16}px; top:4px; display:flex; align-items:center; gap:14px;">
+        <div style="display:grid; place-items:center; width:32px; height:23px; border-radius:6px; background:rgba(255,255,255,0.18); border:1px solid rgba(255,255,255,0.18);">
+          ${TWIN_SVG(16)}
         </div>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.8)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+          <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+          <circle cx="12" cy="19.5" r="1" fill="rgba(255,255,255,0.8)"/>
+        </svg>
+        <span style="font-size:13px; font-weight:500; color:rgba(255,255,255,0.84);">Thu 18:04</span>
       </div>
     </div>
 
-    <div style="position:absolute; left:394px; top:86px; width:360px; height:525px; filter:drop-shadow(0 28px 66px rgba(0,0,0,0.72));">
+    <div style="position:absolute; left:54px; top:32px; bottom:0; width:316px; display:flex; flex-direction:column; justify-content:center; gap:20px; z-index:2;">
+      <h1 style="font-size:46px; font-weight:800; letter-spacing:-0.04em; line-height:1.04;">
+        <span class="lead">One play button,</span><br><span class="grad">in your menu bar.</span>
+      </h1>
+      <p class="muted" style="font-size:18.5px; line-height:1.48;">
+        Phones, emulators, and simulators in one place—or detach as a full window.
+      </p>
+      <div style="display:flex; flex-direction:column; gap:10px; border-top:1px solid rgba(255,255,255,0.14); padding-top:16px; margin-top:4px; font-size:16px; font-weight:600;">
+        <span style="color:#3ddc84;">Side by side launch</span>
+        <span style="color:#5ec8f0;">Detachable Dock window</span>
+      </div>
+    </div>
+
+    <div style="position:absolute; left:${popLeft}px; top:36px; width:${popW}px; height:519px; z-index:2;">
       <img src="${popDevices}" style="width:100%; height:100%; object-fit:contain;">
     </div>
 
-    <div style="position:absolute; right:50px; top:112px; width:446px; display:flex; flex-direction:column; gap:22px;">
-      <div style="width:446px; height:311px; border-radius:12px; overflow:hidden; border:1px solid rgba(255,255,255,0.12); box-shadow:0 28px 70px rgba(0,0,0,0.72);">
+    <div style="position:absolute; right:48px; top:166px; width:446px; display:flex; flex-direction:column; gap:18px; z-index:2;">
+      <div style="width:446px; height:311px; border-radius:12px; overflow:hidden; border:1px solid rgba(255,255,255,0.12); box-shadow:0 12px 32px rgba(0,0,0,0.48);">
         <img src="${winDevices}" style="width:100%; height:100%; object-fit:cover;">
       </div>
-      <div style="border-top:1px solid rgba(255,255,255,0.09); padding-top:16px;">
-        <div style="font-size:16px; font-weight:600; color:#f2f3f5;">Physical and virtual in one list</div>
-        <div style="font-size:14.5px; color:#9fa2aa; margin-top:4px; line-height:1.45;">
-          Start, stop, or delete Android AVDs and jump straight to running Xcode simulators.
-        </div>
+      <div style="display:flex; justify-content:space-between; border-top:1px solid rgba(255,255,255,0.14); padding-top:14px; font-size:15.5px;">
+        <span style="font-weight:600; color:#ffffff;">Open as window</span>
+        <span class="muted">Lives in your Dock</span>
       </div>
-      <div style="border-top:1px solid rgba(255,255,255,0.09); padding-top:16px;">
-        <div style="font-size:16px; font-weight:600; color:#f2f3f5;">Keyboard-first navigation</div>
-        <div style="font-size:14.5px; color:#9fa2aa; margin-top:4px; line-height:1.45;">
-          Tab between controls, Return to launch, and left or right arrows to switch pages.
-        </div>
-      </div>
-    </div>
-  </div>`)
+    </div>`)
 
   return [
     ['ph-1-hero.png', ph1],
