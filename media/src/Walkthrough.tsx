@@ -78,7 +78,7 @@ const RAW_CHAPTERS: Chapter[] = [
         kind: 'cli',
         duration: 15.2,
         caps: [
-          [0.3, 'Eyes for Claude Code & Codex', 'Run twin shot and twin record over a fast local Unix socket.', 'walk-cli-0'],
+          [0.3, 'Eyes for AI agents', 'Run twin shot and twin record over a fast local Unix socket.', 'walk-cli-0'],
           [7.8, 'Live iPhone UI tree over USB', 'twin iphone ui --json dumps structured VoiceOver elements.', 'walk-cli-1'],
         ],
       },

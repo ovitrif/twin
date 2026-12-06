@@ -398,7 +398,7 @@ function buildSlides() {
     <div style="position:absolute; left:64px; right:64px; bottom:46px; display:flex; justify-content:space-between; border-top:1px solid rgba(255,255,255,0.14); padding-top:18px; font-size:17px; font-weight:600; z-index:2;">
       <span style="color:#3ddc84;">Captures over local socket</span>
       <span style="color:#5ec8f0;">VoiceOver UI tree over USB</span>
-      <span class="muted">Ready for Claude Code, Codex, and CI</span>
+      <span class="muted">Ready for AI agents, scripts, and CI</span>
     </div>`)
 
   // 5. Menu bar popover (aligned tray icon over beak) & detached window mode

@@ -403,7 +403,7 @@ const CaptureScene: React.FC = () => {
   )
 }
 
-/** Scene 4: Razor-sharp vector CLI terminal for Claude Code, Codex, and CI. */
+/** Scene 4: Razor-sharp vector CLI terminal for AI agents, scripts, and CI. */
 const CliScene: React.FC = () => {
   const f = useCurrentFrame()
   const { fps } = useVideoConfig()
@@ -443,7 +443,7 @@ const CliScene: React.FC = () => {
             transform: `translateY(${(1 - fade(f, 12, 24)) * 8}px)`,
           }}
         >
-          Drive Claude Code, Codex, and CI over a local socket.
+          Drive AI agents, scripts, and CI over a local socket.
         </div>
       </div>
 
@@ -554,7 +554,7 @@ const CliScene: React.FC = () => {
       <div style={{ display: 'flex', gap: 38, fontFamily: sans, fontSize: 20, fontWeight: 600, color: c.muted, opacity: fade(f, 20, 32) }}>
         <span style={{ color: c.green }}>Fast Unix socket</span>
         <span style={{ color: c.cyan }}>VoiceOver UI JSON</span>
-        <span style={{ color: c.text }}>Claude Code &amp; Codex</span>
+        <span style={{ color: c.text }}>AI agents &amp; CI</span>
         <span>macOS &amp; Linux CLI</span>
       </div>
     </AbsoluteFill>

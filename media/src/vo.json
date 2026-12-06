@@ -12,8 +12,8 @@
     "text": "Record bug clips with zero permission prompts. Shoot both phones, capture 60 FPS video with touch dots, trim in place, and drag into a PR."
   },
   "launch-cli": {
-    "duration": 8.237,
-    "text": "Give Claude Code and Codex eyes on real hardware. Script captures over a local socket, and read the iPhone UI tree over USB."
+    "duration": 7.81,
+    "text": "Give AI agents eyes on real hardware. Script captures over a local socket, and read the iPhone UI tree over USB."
   },
   "launch-pair": {
     "duration": 5.957,
@@ -64,8 +64,8 @@
     "text": "Browse recent clips in Captures, or toggle touch dots, frame rate, and your save folder."
   },
   "walk-cli-0": {
-    "duration": 6.345,
-    "text": "Give Claude Code and Codex eyes on real hardware. Run twin shot and twin record over a fast local socket."
+    "duration": 5.924,
+    "text": "Give AI agents eyes on real hardware. Run twin shot and twin record over a fast local socket."
   },
   "walk-cli-1": {
     "duration": 5.981,
