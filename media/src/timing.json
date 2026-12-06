@@ -1,13 +1,13 @@
 {
   "fps": 30,
   "launch": {
-    "hook": 184,
+    "hook": 176,
     "tease": 68,
-    "brand": 192,
-    "menubar": 222,
-    "pair": 202,
-    "capture": 274,
-    "cli": 262,
-    "outro": 112
+    "brand": 196,
+    "capture": 296,
+    "cli": 274,
+    "pair": 204,
+    "menubar": 210,
+    "outro": 116
   }
 }

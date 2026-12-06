@@ -39,7 +39,6 @@ SAY = [
     (r"\bmacOS\b", "mac O S"),
     (r"\biOS\b", "eye O S"),
     (r"\bmDNS\b", "M D N S"),
-    (r"\bADB\b", "A D B"),
     (r"\bSDK\b", "S D K"),
     (r"\bCLI\b", "C L eye"),
     (r"\bQR\b", "Q R"),

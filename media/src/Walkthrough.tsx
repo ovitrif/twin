@@ -36,22 +36,91 @@ type Chapter = { title: string; shots: Shot[] }
 
 const RAW_CHAPTERS: Chapter[] = [
   {
-    title: 'Menu bar',
+    title: 'Live control',
+    shots: [
+      {
+        kind: 'mirror',
+        duration: 19.5,
+        caps: [
+          [0.3, 'Physical phones at 60+ fps', 'Android and iPhone in one borderless window—even in the EU.', 'walk-mirror-0'],
+          [6.5, 'Live touch, typing & ⌘V paste', 'Click, swipe, type from your Mac, and share your clipboard.', 'walk-mirror-1'],
+          [13.1, 'Edge resize & auto-rotation', 'Hold ⌘ for the title bar; mirrors turn live with the phone.', 'walk-mirror-2'],
+        ],
+      },
+    ],
+  },
+  {
+    title: 'Capture & trim',
+    shots: [
+      {
+        kind: 'video',
+        src: '04-capture',
+        from: 0.2,
+        to: 21.8,
+        rate: 0.9,
+        size: [668, 890],
+        scale: 0.9,
+        border: false,
+        caps: [
+          [0.3, 'Glass capture bar underneath', 'Target Both, Android, or iPhone with the live selection ring.', 'walk-cap-0'],
+          [4.2, 'Zero-permission PNGs (⌘S)', "Encodes Twin's own frames—no Screen Recording prompts.", 'walk-cap-1'],
+          [7.4, '60 fps H.264 video (⌘R)', 'Bakes in live touch dots while keeping the red ring out.', 'walk-cap-2'],
+          [12.4, 'Trim inline & drag to PRs', 'Cut dead air in the toast or drag straight into PRs & Slack.', 'walk-cap-3'],
+          [17.6, 'Recent clips & capture settings', 'Reopen captures, toggle touch dots, or pick 60 and 30 fps.', 'walk-cap-4'],
+        ],
+      },
+    ],
+  },
+  {
+    title: 'CLI & agents',
+    shots: [
+      {
+        kind: 'cli',
+        duration: 15.2,
+        caps: [
+          [0.3, 'Eyes for Claude Code & Codex', 'Run twin shot and twin record over a fast local Unix socket.', 'walk-cli-0'],
+          [7.8, 'Live iPhone UI tree over USB', 'twin iphone ui --json dumps structured VoiceOver elements.', 'walk-cli-1'],
+        ],
+      },
+    ],
+  },
+  {
+    title: 'Wi-Fi pairing',
+    shots: [
+      {
+        kind: 'video',
+        src: '02-pair',
+        from: 0.1,
+        to: 8.1,
+        rate: 0.78,
+        size: [420, 612],
+        scale: 1.08,
+        border: false,
+        caps: [
+          [0.2, 'Add Android without cables', 'Open Pair—no manual IP addresses or terminal ports.', 'walk-pair-0'],
+          [2.0, 'Scan one QR code', 'Bundled adb handles mDNS discovery, pairing, and connect.', 'walk-pair-1'],
+          [5.6, 'Automatic Wi-Fi reconnect', 'Scan once; Twin reconnects whenever your phone is on Wi-Fi.', 'walk-pair-2'],
+        ],
+      },
+    ],
+  },
+  {
+    title: 'Device hub',
     shots: [
       {
         kind: 'video',
         src: '01-popover',
         from: 0.1,
-        to: 15.2,
+        to: 15.8,
         rate: 1.0,
         size: [420, 612],
         scale: 1.05,
         border: false,
         menuBar: true,
         caps: [
-          [0.2, 'Physical and virtual devices', 'See Wi-Fi Android phones, USB iPhones, Android AVDs, and running iOS simulators in one popover.', 'walk-pop-0'],
-          [5.4, 'Launch side by side in one click', 'With both connected, one play button opens Android and iPhone together in a single window.', 'walk-pop-1'],
-          [10.2, 'Keyboard-ready tabs', 'Move across Devices, Pair, Logs, and Settings with arrows or click the segmented bar.', 'walk-pop-2'],
+          [0.2, 'Physical & virtual in one hub', 'Wi-Fi Android, USB iPhone, AVDs, and running iOS simulators.', 'walk-pop-0'],
+          [5.4, 'One-click side by side', 'Launch both physical phones together or boot AVDs on demand.', 'walk-pop-1'],
+          [10.2, 'Live logs & mirror settings', 'Inspect connection events, window size, and agent UI access.', 'walk-pop-2'],
         ],
       },
       {
@@ -64,76 +133,7 @@ const RAW_CHAPTERS: Chapter[] = [
         scale: 1.0,
         border: true,
         caps: [
-          [0.3, 'Detach as a macOS window', 'Click Open as window for a full sidebar window in the Dock and app switcher.', 'walk-win-0'],
-        ],
-      },
-    ],
-  },
-  {
-    title: 'Wi-Fi pair',
-    shots: [
-      {
-        kind: 'video',
-        src: '02-pair',
-        from: 0.1,
-        to: 7.8,
-        rate: 0.72,
-        size: [420, 612],
-        scale: 1.08,
-        border: false,
-        caps: [
-          [0.2, 'Open the Pair tab', 'No cables or manual IP ports required to add an Android phone.', 'walk-pair-0'],
-          [2.0, 'Scan from Wireless debugging', 'Twin handles mDNS discovery, adb pair, adb connect, and automatic reconnects.', 'walk-pair-1'],
-          [5.6, 'Scan once, stay connected', 'No cables or SDK commands — Twin reconnects automatically when Wi-Fi drops.', 'walk-pair-2'],
-        ],
-      },
-    ],
-  },
-  {
-    title: 'Side by side',
-    shots: [
-      {
-        kind: 'mirror',
-        duration: 19.5,
-        caps: [
-          [0.3, 'Two phones in one borderless window', 'Move both devices together across spaces and monitors at 60+ fps.', 'walk-mirror-0'],
-          [6.5, 'Live touch, typing, and clipboard', 'Click, drag, scroll, type, and paste with ⌘V directly into either phone.', 'walk-mirror-1'],
-          [13.1, 'Floating title bar and auto-rotation', 'Hold ⌘ for the title bar, drag any edge to resize, and rotate with the screen.', 'walk-mirror-2'],
-        ],
-      },
-    ],
-  },
-  {
-    title: 'Capture',
-    shots: [
-      {
-        kind: 'video',
-        src: '04-capture',
-        from: 0.2,
-        to: 23.6,
-        rate: 0.9,
-        size: [668, 890],
-        scale: 0.9,
-        border: false,
-        caps: [
-          [0.3, 'Hover for the glass capture bar', 'Switch between Both, Android, and iPhone with the concentric ring.', 'walk-cap-0'],
-          [4.2, 'Phone-resolution screenshots (⌘S)', 'Captured straight from Twin frames—no screen recording permission.', 'walk-cap-1'],
-          [7.4, '60 fps H.264 recordings (⌘R)', 'Live touch dots show every tap while the red ring stays out of video.', 'walk-cap-2'],
-          [12.4, 'Act from the saved toast', 'Drag straight into PRs or Slack, Copy, Show, or Trim in place.', 'walk-cap-3'],
-          [17.6, 'Recent captures and settings', 'Toggle touches, frame rate, and save folder right from the bar.', 'walk-cap-4'],
-        ],
-      },
-    ],
-  },
-  {
-    title: 'CLI & agents',
-    shots: [
-      {
-        kind: 'cli',
-        duration: 17.5,
-        caps: [
-          [0.3, 'Script captures with twin shot and twin record', 'Drive screenshots and MP4 recordings from any terminal or coding agent over the local socket.', 'walk-cli-0'],
-          [7.8, 'Inspect iPhone screens with twin iphone ui', 'Reads the live VoiceOver accessibility tree straight over USB as JSON.', 'walk-cli-1'],
+          [0.3, 'Detach to your Dock', 'Pop out a full sidebar window for long QA sessions.', 'walk-win-0'],
         ],
       },
     ],
@@ -222,7 +222,7 @@ function activeCaption(shot: Shot, f: number) {
   return { title, sub, o, idx: i }
 }
 
-/** Interactive side-by-side live mirror showcase for Chapter 3. */
+/** Interactive side-by-side live mirror showcase for Chapter 1. */
 const MirrorShotView: React.FC<{ shot: MirrorShot; dur: number; chapter: string }> = ({ shot, dur, chapter }) => {
   const f = useCurrentFrame()
   const { fps } = useVideoConfig()
@@ -242,14 +242,14 @@ const MirrorShotView: React.FC<{ shot: MirrorShot; dur: number; chapter: string 
           left: 130,
           top: 0,
           bottom: 84,
-          width: 660,
+          width: 720,
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'center',
           gap: 20,
         }}
       >
-        <div style={{ fontFamily: sans, fontSize: 18, fontWeight: 600, color: c.green }}>{chapter}</div>
+        <div style={{ fontFamily: sans, fontSize: 19, fontWeight: 700, color: c.green, letterSpacing: '0.02em', textTransform: 'uppercase' }}>{chapter}</div>
         {cap && (
           <div style={{ opacity: cap.o, transform: `translateY(${(1 - cap.o) * 10}px)`, display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div style={{ fontFamily: sans, fontSize: 48, fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1.08, color: c.text }}>
@@ -359,7 +359,7 @@ const MirrorShotView: React.FC<{ shot: MirrorShot; dur: number; chapter: string 
             <Img src={staticFile('assets/mirror-landscape.webp')} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
           </div>
           <div style={{ fontFamily: sans, fontSize: 18, color: c.muted }}>
-            Turns automatically with the phone and keeps its aspect on edge resize
+            Rotates live with your phone and locks aspect on resize
           </div>
         </div>
       </div>
@@ -367,8 +367,8 @@ const MirrorShotView: React.FC<{ shot: MirrorShot; dur: number; chapter: string 
   )
 }
 
-/** Razor-sharp CLI terminal showcase for Chapter 5. */
-const CliShotView: React.FC<{ shot: CliShot; dur: number; chapter: string }> = ({ shot, dur, chapter }) => {
+/** Razor-sharp CLI terminal showcase for Chapter 3. */
+const CliShotView: React.FC<{ shot: CliShot; dur: number; chapter: string }> = ({ shot, dur }) => {
   const f = useCurrentFrame()
   const { fps } = useVideoConfig()
   const s = spring({ frame: f, fps, config: { damping: 24, mass: 0.9 } })
@@ -431,7 +431,7 @@ const CliShotView: React.FC<{ shot: CliShot; dur: number; chapter: string }> = (
             </span>
           </div>
           <div style={{ paddingLeft: 26, color: c.cyan, opacity: fade(f, 40, 48) }}>
-            ~/Downloads/qa/2026-12-03/18.04.12 both.png
+            ~/Downloads/qa/2026-12-06/18.04.12 both.png
           </div>
 
           <div style={{ height: 8 }} />
@@ -453,7 +453,7 @@ const CliShotView: React.FC<{ shot: CliShot; dur: number; chapter: string }> = (
             </span>
           </div>
           <div style={{ paddingLeft: 26, color: c.cyan, opacity: fade(f, 164, 172) }}>
-            ~/Downloads/qa/2026-12-03/18.04.22 both.mp4
+            ~/Downloads/qa/2026-12-06/18.04.22 both.mp4
           </div>
 
           <div style={{ height: 14 }} />
@@ -469,7 +469,7 @@ const CliShotView: React.FC<{ shot: CliShot; dur: number; chapter: string }> = (
               paddingLeft: 26,
               color: c.muted,
               opacity: fade(f, phase2 + 40, phase2 + 52),
-              fontSize: 18,
+              fontSize: 17.5,
               lineHeight: 1.6,
               display: 'flex',
               flexDirection: 'column',
@@ -479,22 +479,26 @@ const CliShotView: React.FC<{ shot: CliShot; dur: number; chapter: string }> = (
             <span>{'['}</span>
             <span style={{ paddingLeft: 20 }}>
               {'{ '}
-              <span style={{ color: c.green }}>&quot;role&quot;</span>: <span style={{ color: c.text }}>&quot;Header&quot;</span>,{' '}
-              <span style={{ color: c.green }}>&quot;label&quot;</span>: <span style={{ color: c.text }}>&quot;Savings&quot;</span>
+              <span style={{ color: c.green }}>&quot;index&quot;</span>: <span style={{ color: c.text }}>0</span>,{' '}
+              <span style={{ color: c.green }}>&quot;label&quot;</span>: <span style={{ color: c.text }}>&quot;Savings&quot;</span>,{' '}
+              <span style={{ color: c.green }}>&quot;traits&quot;</span>: <span style={{ color: c.text }}>&quot;Header&quot;</span>,{' '}
+              <span style={{ color: c.green }}>&quot;caption&quot;</span>: <span style={{ color: c.text }}>&quot;Savings, Heading&quot;</span>
               {' },'}
             </span>
             <span style={{ paddingLeft: 20 }}>
               {'{ '}
-              <span style={{ color: c.green }}>&quot;role&quot;</span>: <span style={{ color: c.text }}>&quot;Button&quot;</span>,{' '}
+              <span style={{ color: c.green }}>&quot;index&quot;</span>: <span style={{ color: c.text }}>1</span>,{' '}
               <span style={{ color: c.green }}>&quot;label&quot;</span>: <span style={{ color: c.text }}>&quot;Send&quot;</span>,{' '}
-              <span style={{ color: c.green }}>&quot;id&quot;</span>: <span style={{ color: c.text }}>&quot;send_btn&quot;</span>
+              <span style={{ color: c.green }}>&quot;traits&quot;</span>: <span style={{ color: c.text }}>&quot;Button&quot;</span>,{' '}
+              <span style={{ color: c.green }}>&quot;identifier&quot;</span>: <span style={{ color: c.text }}>&quot;send_btn&quot;</span>
               {' },'}
             </span>
             <span style={{ paddingLeft: 20 }}>
               {'{ '}
-              <span style={{ color: c.green }}>&quot;role&quot;</span>: <span style={{ color: c.text }}>&quot;Button&quot;</span>,{' '}
+              <span style={{ color: c.green }}>&quot;index&quot;</span>: <span style={{ color: c.text }}>2</span>,{' '}
               <span style={{ color: c.green }}>&quot;label&quot;</span>: <span style={{ color: c.text }}>&quot;Receive&quot;</span>,{' '}
-              <span style={{ color: c.green }}>&quot;id&quot;</span>: <span style={{ color: c.text }}>&quot;recv_btn&quot;</span>
+              <span style={{ color: c.green }}>&quot;traits&quot;</span>: <span style={{ color: c.text }}>&quot;Button&quot;</span>,{' '}
+              <span style={{ color: c.green }}>&quot;identifier&quot;</span>: <span style={{ color: c.text }}>&quot;recv_btn&quot;</span>
               {' }'}
             </span>
             <span>{']'}</span>
@@ -553,7 +557,7 @@ const VideoShotView: React.FC<{ shot: VideoShot; dur: number; chapter: string }>
             left: 130,
             top: shot.menuBar ? 36 : 0,
             bottom: 84,
-            width: sw < 500 ? 780 : 780,
+            width: 780,
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'center',
@@ -746,7 +750,7 @@ const Intro: React.FC = () => {
           <Glint a={16} b={58}>Twin</Glint>
         </div>
       </div>
-      <Words text="A complete walkthrough" size={34} weight={400} color={c.muted} align="center" at={16} stagger={2} tracking={-0.015} />
+      <Words text="Two-minute product tour" size={34} weight={400} color={c.muted} align="center" at={16} stagger={2} tracking={-0.015} />
     </AbsoluteFill>
   )
 }
@@ -765,7 +769,7 @@ const End: React.FC = () => {
         </div>
       </div>
       <Words
-        text="Android and iPhone, driven from your Mac."
+        text="Physical Android and iPhone, side by side on your Mac."
         size={36}
         weight={500}
         color={c.muted}
@@ -796,9 +800,8 @@ const End: React.FC = () => {
       <div style={{ display: 'flex', gap: 32, fontFamily: sans, fontSize: 19, color: c.dim, opacity: fade(f, 32, 46) }}>
         <span>ovitrif.com/apps/twin</span>
         <span>Apple silicon</span>
-        <span>macOS</span>
-        <span>CLI</span>
-        <span>MIT</span>
+        <span>macOS &amp; Linux CLI</span>
+        <span>MIT Open Source</span>
       </div>
     </AbsoluteFill>
   )
