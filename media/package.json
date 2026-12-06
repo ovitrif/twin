@@ -7,7 +7,7 @@
     "audio": "uv run audio.py",
     "footage": "python3 capture-drive.py && node capture-web.mjs",
     "stills": "node capture-web.mjs --stills-only",
-    "launch": "node render.mjs Launch out/twin-launch.mp4 --av1 out/twin-launch-av1.mp4 --share out/twin-launch-share.mp4",
+    "launch": "node render.mjs Launch out/twin-launch.mp4 --website out/twin-launch-website.mp4 --share out/twin-launch-share.mp4",
     "walkthrough": "node render.mjs Walkthrough out/twin-walkthrough.mp4 --share out/twin-walkthrough-share.mp4",
     "social": "node social.mjs",
     "all": "pnpm audio && pnpm launch && pnpm walkthrough && pnpm social",

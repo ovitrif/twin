@@ -4,16 +4,16 @@ import path from 'node:path'
 
 const [, , comp, outArg, ...extra] = process.argv
 if (!comp || !outArg) {
-  console.error('Usage: node render.mjs <CompositionId> <out.mp4> [--av1 <out-av1.mp4>] [--share <out-share.mp4>] [--frames=a-b]')
+  console.error('Usage: node render.mjs <CompositionId> <out.mp4> [--website <out-website.mp4>] [--share <out-share.mp4>] [--frames=a-b]')
   process.exit(1)
 }
 
-let av1Out = null
+let websiteOut = null
 let shareOut = null
 const remotionArgs = []
 for (let i = 0; i < extra.length; i++) {
-  if (extra[i] === '--av1') {
-    av1Out = extra[++i]
+  if (extra[i] === '--website') {
+    websiteOut = extra[++i]
   } else if (extra[i] === '--share') {
     shareOut = extra[++i]
   } else {
@@ -55,10 +55,10 @@ try {
     outPath,
   ])
 
-  if (av1Out) {
-    const av1Path = path.resolve(av1Out)
-    fs.mkdirSync(path.dirname(av1Path), { recursive: true })
-    console.log(`\n[bonus] Encoding 4K 10-bit AV1 -> ${av1Path}...`)
+  if (websiteOut) {
+    const websitePath = path.resolve(websiteOut)
+    fs.mkdirSync(path.dirname(websitePath), { recursive: true })
+    console.log(`\n[bonus] Encoding 4K 10-bit AV1 website cut -> ${websitePath}...`)
     run('ffmpeg', [
       '-y',
       '-loglevel', 'warning',
@@ -74,7 +74,7 @@ try {
       '-color_trc', 'bt709',
       '-c:a', 'copy',
       '-movflags', '+faststart',
-      av1Path,
+      websitePath,
     ])
   }
 
