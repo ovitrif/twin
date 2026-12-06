@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
  * Generate Twin's 5 Product Hunt / social gallery slides (1270x760 @2x = 2540x1520)
- * matching the latest Twin website & 4K launch video visual direction:
+ * plus the 1200x630 Open Graph / social preview card (og.png), aligned 1:1 with
+ * the rewritten landing page and 4K launch video:
  * - Domain-warped emerald-green & cyan website clouds over deep #111113 obsidian
  * - Website two-tone pure-white lead + strictly two-color oblique gradient punchlines with layered depth shadow
  * - Bright semi-transparent white supporting copy (zero muddy gray)
- * - Real 28px single-phone mirror top bar, aligned menu bar popover beak, and shadow-free Capture stills
+ * - Value-first order: 1 Hero -> 2 Capture -> 3 CLI & AI agents -> 4 Wireless QR pair -> 5 Device hub
  */
 import fs from 'node:fs'
 import os from 'node:os'
@@ -113,11 +114,11 @@ const CLOUD_SCRIPT = `
 })();
 </script>`
 
-const BASE_CSS = `
+const baseCss = (w, h) => `
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body {
-  width: 1270px;
-  height: 760px;
+  width: ${w}px;
+  height: ${h}px;
   overflow: hidden;
   background: #111113;
   color: #ffffff;
@@ -126,8 +127,8 @@ html, body {
 }
 .canvas {
   position: relative;
-  width: 1270px;
-  height: 760px;
+  width: ${w}px;
+  height: ${h}px;
   overflow: hidden;
   background: #111113;
 }
@@ -177,7 +178,7 @@ html, body {
   z-index: 2;
 }
 .header h1 {
-  font-size: 38px;
+  font-size: 36px;
   font-weight: 800;
   letter-spacing: -0.038em;
   line-height: 1.06;
@@ -234,18 +235,18 @@ html, body {
 }
 `
 
-const wrapHtml = (seed, body) => `<!doctype html>
+const wrapHtml = (seed, body, w = 1270, h = 760) => `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<style>${BASE_CSS}</style>
+<style>${baseCss(w, h)}</style>
 </head>
 <body>
   <div class="canvas">
-    <canvas id="clouds" width="508" height="304" data-seed="${seed}"></canvas>
+    <canvas id="clouds" width="${Math.round(w * 0.4)}" height="${Math.round(h * 0.4)}" data-seed="${seed}"></canvas>
     ${body}
   </div>
   ${CLOUD_SCRIPT}
@@ -261,24 +262,24 @@ function buildSlides() {
   const capRec = dataUri(path.join(STILLS, 'capture-recording.png'))
   const capRecent = dataUri(path.join(STILLS, 'capture-recent.png'))
 
-  // 1. Hero: Side-by-side Android & iPhone live control + real single-phone top bar
+  // 1. Hero: Physical Android & iPhone live at 60 fps (including the EU)
   const ph1 = wrapHtml(0, `
-    <div style="position:absolute; left:68px; top:0; bottom:0; width:560px; display:flex; flex-direction:column; justify-content:center; gap:22px; z-index:2;">
+    <div style="position:absolute; left:68px; top:0; bottom:0; width:585px; display:flex; flex-direction:column; justify-content:center; gap:22px; z-index:2;">
       <div class="brand-row">
         ${TWIN_SVG(34)}
         <span class="brand-name">Twin</span>
       </div>
-      <h1 style="font-size:56px; font-weight:800; letter-spacing:-0.04em; line-height:1.03;">
-        <span class="lead">Android &amp; iPhone,</span><br><span class="grad">driven from your Mac.</span>
+      <h1 style="font-size:45px; font-weight:800; letter-spacing:-0.04em; line-height:1.05;">
+        <span class="lead">Physical Android &amp; iPhone,</span><br><span class="grad">live at 60 fps.</span>
       </h1>
-      <p class="muted" style="font-size:20px; line-height:1.46;">
-        Live touch, typing, and shared clipboard side by side in one borderless window.
+      <p class="muted" style="font-size:20px; line-height:1.46; max-width:530px;">
+        Touch, type, and paste side by side in one borderless window—even in the EU.
       </p>
-      <div class="mono" style="background:linear-gradient(180deg,#2a2a2c 0%,#1f1f21 60%,#1b1b1d 100%); border:1px solid rgba(255,255,255,0.10); border-radius:13px; padding:16px 20px; font-size:14.5px; line-height:1.72; box-shadow:inset 0 1px 0 rgba(225,230,245,0.16), 0 12px 30px rgba(0,0,0,0.42);">
+      <div class="mono" style="max-width:550px; background:linear-gradient(180deg,#2a2a2c 0%,#1f1f21 60%,#1b1b1d 100%); border:1px solid rgba(255,255,255,0.10); border-radius:13px; padding:16px 20px; font-size:14px; line-height:1.72; box-shadow:inset 0 1px 0 rgba(225,230,245,0.16), 0 12px 30px rgba(0,0,0,0.42);">
         <div><span style="color:#3ddc84;">$</span> twin shot both</div>
-        <div style="color:#5ec8f0; padding-left:18px;">~/Downloads/qa/2026-12-04/18.04.12 both.png</div>
+        <div style="color:#5ec8f0; padding-left:18px;">~/Downloads/qa/2026-12-06/18.04.12 both.png</div>
         <div style="margin-top:6px;"><span style="color:#5ec8f0;">$</span> twin iphone ui --json</div>
-        <div class="muted" style="padding-left:18px;">[{ "role": "Button", "label": "Send" }]</div>
+        <div class="muted" style="padding-left:18px;">[{ "index": 0, "label": "Send", "traits": "Button" }]</div>
       </div>
       <div style="display:flex; gap:24px; font-size:15.5px; font-weight:600; padding-top:14px; border-top:1px solid rgba(255,255,255,0.14);">
         <span style="color:#3ddc84;">iOS and Android</span>
@@ -308,61 +309,37 @@ function buildSlides() {
       </div>
     </div>`)
 
-  // 2. Wireless QR Android pairing
-  const ph2 = wrapHtml(1, `
-    <div style="position:absolute; left:76px; top:0; bottom:0; width:580px; display:flex; flex-direction:column; justify-content:center; gap:24px; z-index:2;">
-      <div class="brand-row" style="gap:10px;">
-        ${TWIN_SVG(24)}
-        <span style="font-size:17px; font-weight:700; color:#3ddc84; letter-spacing:0.02em; text-transform:uppercase;">Wireless pairing</span>
-      </div>
-      <h1 style="font-size:58px; font-weight:800; letter-spacing:-0.04em; line-height:1.04;">
-        <span class="lead">Pair Android,</span><br><span class="grad">in one scan.</span>
-      </h1>
-      <p class="muted" style="font-size:21px; line-height:1.46;">
-        Point your camera once from Wireless debugging. Twin handles discovery and stays connected over Wi-Fi.
-      </p>
-      <div style="display:flex; gap:28px; margin-top:6px; padding-top:20px; border-top:1px solid rgba(255,255,255,0.14); font-size:16.5px; font-weight:600;">
-        <span style="color:#3ddc84;">mDNS discovery</span>
-        <span style="color:#5ec8f0;">Auto-reconnect</span>
-        <span class="muted">Bundled adb</span>
-      </div>
-    </div>
-
-    <div style="position:absolute; right:112px; top:76px; width:416px; height:608px; z-index:2;">
-      <img src="${pairQr}" style="width:100%; height:100%; object-fit:contain;">
-    </div>`)
-
-  // 3. Built-in Capture bar, 60 fps recordings & glass popovers (true alpha-transparent silhouettes)
-  const ph3 = wrapHtml(2, `
+  // 2. Zero-permission 60 fps Capture & inline Trim
+  const ph2 = wrapHtml(2, `
     <div class="header" style="left:58px; right:58px; top:30px;">
-      <h1 style="font-size:38px;"><span class="lead">Shoot, record, </span><span class="grad">and trim in place.</span></h1>
+      <h1 style="font-size:35px;"><span class="lead">PR-ready bug clips, </span><span class="grad">zero permission prompts.</span></h1>
       <div class="hints">
         <span style="color:#3ddc84;">Phone-res PNG</span>
         <span style="color:#5ec8f0;">60 fps MP4</span>
-        <span>No screen permission</span>
+        <span>Inline trim</span>
       </div>
     </div>
 
     <div style="position:absolute; left:40px; right:40px; top:94px; bottom:24px; display:flex; justify-content:center; gap:56px; align-items:flex-start; z-index:2;">
       <div style="display:flex; flex-direction:column; align-items:center; gap:10px; height:100%;">
         <img src="${capRec}" style="height:604px; width:auto; display:block;">
-        <div class="muted" style="font-size:15px; font-weight:500;">Live touch dots with outer recording ring</div>
+        <div class="muted" style="font-size:15px; font-weight:500;">Encodes Twin's own frames—live touch dots, no Screen Recording prompt</div>
       </div>
 
       <div style="display:flex; flex-direction:column; align-items:center; gap:10px; height:100%;">
         <img src="${capRecent}" style="height:604px; width:auto; display:block;">
-        <div class="muted" style="font-size:15px; font-weight:500;">Recent captures, drag-out toast, and inline trim</div>
+        <div class="muted" style="font-size:15px; font-weight:500;">Trim inline inside the toast or drag straight into PRs and Slack</div>
       </div>
     </div>`)
 
-  // 4. Scriptable CLI for terminals & AI agents
-  const ph4 = wrapHtml(3, `
+  // 3. CLI & AI agents on real hardware (truthful apple/hid/src/ui.rs Element JSON)
+  const ph3 = wrapHtml(3, `
     <div class="header">
-      <h1><span class="lead">Built for scripts, </span><span class="grad">and AI agents.</span></h1>
+      <h1><span class="lead">Give AI agents </span><span class="grad">eyes on real hardware.</span></h1>
       <div class="hints">
-        <span style="color:#3ddc84;">Local socket</span>
-        <span style="color:#5ec8f0;">iPhone UI tree</span>
-        <span>macOS and Linux</span>
+        <span style="color:#3ddc84;">Fast Unix socket</span>
+        <span style="color:#5ec8f0;">VoiceOver UI JSON</span>
+        <span>macOS &amp; Linux CLI</span>
       </div>
     </div>
 
@@ -381,16 +358,16 @@ function buildSlides() {
         <div class="muted" style="padding-left:20px; font-size:15.5px;">{"android":[{"model":"Pixel 10 Pro","wifi":true,"os":"16"}],"iphone":[{"name":"iPhone","os":"27"}]}</div>
 
         <div style="margin-top:14px;"><span style="color:#3ddc84;">$</span> twin shot both</div>
-        <div style="color:#5ec8f0; padding-left:20px;">~/Downloads/qa/2026-12-04/18.04.12 both.png</div>
+        <div style="color:#5ec8f0; padding-left:20px;">~/Downloads/qa/2026-12-06/18.04.12 both.png</div>
 
-        <div style="margin-top:14px;"><span style="color:#3ddc84;">$</span> twin record start both &amp;&amp; sleep 6 &amp;&amp; twin record stop</div>
-        <div style="color:#5ec8f0; padding-left:20px;">~/Downloads/qa/2026-12-04/18.04.19 both.mp4</div>
+        <div style="margin-top:14px;"><span style="color:#3ddc84;">$</span> twin record start both &amp;&amp; sleep 4 &amp;&amp; twin record stop</div>
+        <div style="color:#5ec8f0; padding-left:20px;">~/Downloads/qa/2026-12-06/18.04.17 both.mp4</div>
 
         <div style="margin-top:14px;"><span style="color:#5ec8f0;">$</span> twin iphone ui --json</div>
-        <div class="muted" style="padding-left:20px; font-size:16px;">
-          <div>[{ <span style="color:#3ddc84;">"role"</span>: <span style="color:#ffffff;">"Header"</span>, <span style="color:#3ddc84;">"label"</span>: <span style="color:#ffffff;">"Savings"</span> },</div>
-          <div>&nbsp;{ <span style="color:#3ddc84;">"role"</span>: <span style="color:#ffffff;">"Button"</span>, <span style="color:#3ddc84;">"label"</span>: <span style="color:#ffffff;">"Send"</span>, <span style="color:#3ddc84;">"id"</span>: <span style="color:#ffffff;">"send_btn"</span> },</div>
-          <div>&nbsp;{ <span style="color:#3ddc84;">"role"</span>: <span style="color:#ffffff;">"Button"</span>, <span style="color:#3ddc84;">"label"</span>: <span style="color:#ffffff;">"Receive"</span>, <span style="color:#3ddc84;">"id"</span>: <span style="color:#ffffff;">"recv_btn"</span> }]</div>
+        <div class="muted" style="padding-left:20px; font-size:15px;">
+          <div>[{ <span style="color:#3ddc84;">"index"</span>: <span style="color:#ffffff;">0</span>, <span style="color:#3ddc84;">"label"</span>: <span style="color:#ffffff;">"Savings"</span>, <span style="color:#3ddc84;">"traits"</span>: <span style="color:#ffffff;">"Header"</span>, <span style="color:#3ddc84;">"caption"</span>: <span style="color:#ffffff;">"Savings, Heading"</span> },</div>
+          <div>&nbsp;{ <span style="color:#3ddc84;">"index"</span>: <span style="color:#ffffff;">1</span>, <span style="color:#3ddc84;">"label"</span>: <span style="color:#ffffff;">"Send"</span>, <span style="color:#3ddc84;">"traits"</span>: <span style="color:#ffffff;">"Button"</span>, <span style="color:#3ddc84;">"identifier"</span>: <span style="color:#ffffff;">"send_btn"</span> },</div>
+          <div>&nbsp;{ <span style="color:#3ddc84;">"index"</span>: <span style="color:#ffffff;">2</span>, <span style="color:#3ddc84;">"label"</span>: <span style="color:#ffffff;">"Receive"</span>, <span style="color:#3ddc84;">"traits"</span>: <span style="color:#ffffff;">"Button"</span>, <span style="color:#3ddc84;">"identifier"</span>: <span style="color:#ffffff;">"recv_btn"</span> }]</div>
         </div>
       </div>
     </div>
@@ -401,7 +378,31 @@ function buildSlides() {
       <span class="muted">Ready for AI agents, scripts, and CI</span>
     </div>`)
 
-  // 5. Menu bar popover (aligned tray icon over beak) & detached window mode
+  // 4. Wireless Android QR pairing
+  const ph4 = wrapHtml(1, `
+    <div style="position:absolute; left:76px; top:0; bottom:0; width:580px; display:flex; flex-direction:column; justify-content:center; gap:24px; z-index:2;">
+      <div class="brand-row" style="gap:10px;">
+        ${TWIN_SVG(24)}
+        <span style="font-size:17px; font-weight:700; color:#3ddc84; letter-spacing:0.02em; text-transform:uppercase;">Wireless pairing</span>
+      </div>
+      <h1 style="font-size:56px; font-weight:800; letter-spacing:-0.04em; line-height:1.04;">
+        <span class="lead">Wireless Android,</span><br><span class="grad">in one QR scan.</span>
+      </h1>
+      <p class="muted" style="font-size:21px; line-height:1.46;">
+        Scan from Wireless debugging—no cables or SDK setup. Twin discovers and reconnects on its own.
+      </p>
+      <div style="display:flex; gap:28px; margin-top:6px; padding-top:20px; border-top:1px solid rgba(255,255,255,0.14); font-size:16.5px; font-weight:600;">
+        <span style="color:#3ddc84;">Bundled adb</span>
+        <span style="color:#5ec8f0;">mDNS discovery</span>
+        <span class="muted">Auto-reconnect</span>
+      </div>
+    </div>
+
+    <div style="position:absolute; right:112px; top:76px; width:416px; height:608px; z-index:2;">
+      <img src="${pairQr}" style="width:100%; height:100%; object-fit:contain;">
+    </div>`)
+
+  // 5. Unified device hub in menu bar & detached Dock window
   const popLeft = 398
   const popW = 356
   const trayX = popLeft + popW / 2
@@ -420,16 +421,16 @@ function buildSlides() {
       </div>
     </div>
 
-    <div style="position:absolute; left:54px; top:32px; bottom:0; width:316px; display:flex; flex-direction:column; justify-content:center; gap:20px; z-index:2;">
-      <h1 style="font-size:46px; font-weight:800; letter-spacing:-0.04em; line-height:1.04;">
-        <span class="lead">One play button,</span><br><span class="grad">in your menu bar.</span>
+    <div style="position:absolute; left:48px; top:32px; bottom:0; width:332px; display:flex; flex-direction:column; justify-content:center; gap:20px; z-index:2;">
+      <h1 style="font-size:38px; font-weight:800; letter-spacing:-0.04em; line-height:1.06;">
+        <span class="lead">One device hub,</span><br><span class="grad">in your menu bar.</span>
       </h1>
       <p class="muted" style="font-size:18.5px; line-height:1.48;">
-        Phones, emulators, and simulators in one place—or detach as a full window.
+        Physical phones, AVDs, and iOS simulators together—or detach to your Dock.
       </p>
       <div style="display:flex; flex-direction:column; gap:10px; border-top:1px solid rgba(255,255,255,0.14); padding-top:16px; margin-top:4px; font-size:16px; font-weight:600;">
-        <span style="color:#3ddc84;">Side by side launch</span>
-        <span style="color:#5ec8f0;">Detachable Dock window</span>
+        <span style="color:#3ddc84;">One-click side by side</span>
+        <span style="color:#5ec8f0;">Detach to Dock</span>
       </div>
     </div>
 
@@ -443,35 +444,95 @@ function buildSlides() {
       </div>
       <div style="display:flex; justify-content:space-between; border-top:1px solid rgba(255,255,255,0.14); padding-top:14px; font-size:15.5px;">
         <span style="font-weight:600; color:#ffffff;">Open as window</span>
-        <span class="muted">Lives in your Dock</span>
+        <span class="muted">Stays in your Dock</span>
       </div>
     </div>`)
 
-  return [
-    ['ph-1-hero.png', ph1],
-    ['ph-2-pair.png', ph2],
-    ['ph-3-capture.png', ph3],
-    ['ph-4-cli.png', ph4],
-    ['ph-5-menubar.png', ph5],
-  ]
+  // Open Graph / social preview card (1200x630) matching the latest landing page and launch video
+  const og = wrapHtml(0, `
+    <div style="position:absolute; left:60px; top:0; bottom:0; width:585px; display:flex; flex-direction:column; justify-content:center; gap:20px; z-index:2;">
+      <div class="brand-row">
+        ${TWIN_SVG(34)}
+        <span class="brand-name" style="font-size:30px;">Twin</span>
+      </div>
+      <h1 style="font-size:44px; font-weight:800; letter-spacing:-0.04em; line-height:1.05;">
+        <span class="lead">Physical Android &amp; iPhone,</span><br><span class="grad">live at 60 fps.</span>
+      </h1>
+      <p class="muted" style="font-size:21px; line-height:1.46;">
+        Touch, type, paste, and record PR clips in one Mac window—even in the EU.
+      </p>
+      <div style="display:flex; gap:22px; font-size:15.5px; font-weight:600; padding-top:16px; border-top:1px solid rgba(255,255,255,0.14);">
+        <span style="color:#3ddc84;">iOS and Android</span>
+        <span style="color:#5ec8f0;">USB and Wi-Fi</span>
+        <span class="muted">60+ FPS</span>
+        <span class="muted">Open Source</span>
+      </div>
+    </div>
+
+    <div style="position:absolute; right:52px; top:82px; display:flex; gap:14px; align-items:center; z-index:2;">
+      <div style="position:relative; width:222px; height:494px;">
+        <div class="titlebar" style="width:222px; top:-29px; height:23px;">
+          <div class="dots" style="left:8px; gap:6px;">
+            <span style="width:9px; height:9px; background:#ff5e57;"></span>
+            <span style="width:9px; height:9px; background:#ffbd2e;"></span>
+            <span style="width:9px; height:9px; background:#29c740;"></span>
+          </div>
+          <span class="t" style="font-size:11px;">Pixel 10 Pro</span>
+        </div>
+        <div style="width:222px; height:494px; border-radius:30px; overflow:hidden; box-shadow:0 0 0 1px rgba(255,255,255,0.16);">
+          <img src="${android}" style="width:100%; height:100%; object-fit:cover;">
+        </div>
+      </div>
+      <div style="width:229px; height:494px; border-radius:32px; overflow:hidden; box-shadow:0 0 0 1px rgba(255,255,255,0.16);">
+        <img src="${iphone}" style="width:100%; height:100%; object-fit:cover;">
+      </div>
+    </div>`, 1200, 630)
+
+  return {
+    slides: [
+      ['ph-1-hero.png', ph1],
+      ['ph-2-capture.png', ph2],
+      ['ph-3-cli.png', ph3],
+      ['ph-4-pair.png', ph4],
+      ['ph-5-menubar.png', ph5],
+    ],
+    og,
+  }
 }
 
 async function main() {
   fs.mkdirSync(OUT, { recursive: true })
+  // Remove any legacy slide filenames before writing the value-first gallery
+  for (const f of fs.readdirSync(OUT)) {
+    if (f.startsWith('ph-') && f.endsWith('.png')) fs.rmSync(path.join(OUT, f))
+  }
   const browser = await chromium.launch({ headless: true, executablePath: findChromium() })
   try {
+    const { slides, og } = buildSlides()
     const context = await browser.newContext({
       viewport: { width: 1270, height: 760 },
       deviceScaleFactor: 2,
     })
     const page = await context.newPage()
-    for (const [name, html] of buildSlides()) {
+    for (const [name, html] of slides) {
       await page.setContent(html, { waitUntil: 'networkidle' })
       await page.evaluate(() => document.fonts.ready)
       const dest = path.join(OUT, name)
       await page.screenshot({ path: dest, type: 'png' })
       console.log(`  rendered ${name} (2540x1520 @2x)`)
     }
+    await context.close()
+
+    const ogCtx = await browser.newContext({
+      viewport: { width: 1200, height: 630 },
+      deviceScaleFactor: 1,
+    })
+    const ogPage = await ogCtx.newPage()
+    await ogPage.setContent(og, { waitUntil: 'networkidle' })
+    await ogPage.evaluate(() => document.fonts.ready)
+    await ogPage.screenshot({ path: path.join(OUT, 'og.png'), type: 'png' })
+    console.log('  rendered og.png (1200x630)')
+    await ogCtx.close()
   } finally {
     await browser.close()
   }
