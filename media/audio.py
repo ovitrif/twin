@@ -337,15 +337,48 @@ def sfx_reveal() -> np.ndarray:
     return reverb(out, decay=2.1, mix=0.34, tone=7200)
 
 
-def sfx_slide() -> np.ndarray:
-    """Silky, understated harmonic air-glide for sleek scene transitions."""
-    n = secs(0.48)
+def _kalimba_note(m: int, dur: float = 0.30, gain: float = 1.0) -> np.ndarray:
+    """Bright, crisp glassy-wooden kalimba pluck for lively playful UI transitions."""
+    n = secs(dur)
+    t = tt(n)
+    f = mtof(m)
+    fund = np.sin(2.0 * np.pi * f * t) * np.exp(-t * 10.5)
+    o2 = np.sin(2.0 * np.pi * f * 2.0 * t) * np.exp(-t * 22.0) * 0.28
+    o3 = np.sin(2.0 * np.pi * f * 3.98 * t) * np.exp(-t * 42.0) * 0.16
+    tk = filt(noise(n, m), "band", [2200, 6500]) * np.exp(-t * 180.0) * 0.22
+    return (fund + o2 + o3 + tk) * env(n, 0.0015, 0.025) * gain
+
+
+def _bpop(f0: float, f1: float, dur: float = 0.06, gain: float = 1.0) -> np.ndarray:
+    """Playful tactile upward pitch-pop accent (zero noisy whoosh)."""
+    n = secs(dur)
     t = tt(n)
     u = t / t[-1]
-    bell = np.sin(2.0 * np.pi * np.cumsum((520.0 + 560.0 * u**1.4) / SR)) * (np.sin(np.pi * u) ** 1.6) * 0.26
-    air = filt(noise(n, 105), "band", [1400, 4800]) * (np.sin(np.pi * u) ** 1.8) * 0.24
-    pan = np.stack([1.0 - u * 0.7, 0.3 + u * 0.7], axis=1)
-    return reverb(stereo(bell + air, 0.0) * pan, decay=0.8, mix=0.22, tone=6000)
+    f = f0 + (f1 - f0) * (u**0.75)
+    return sine(f, n) * (np.sin(np.pi * u) ** 0.9) * np.exp(-t * 18.0) * gain
+
+
+def sfx_slide() -> np.ndarray:
+    """Playful tactile bubble-pop into a bright ascending kalimba flick (F#5 -> A5)."""
+    y = np.zeros((secs(0.55), 2))
+    put(y, stereo(_bpop(310.0, 640.0, 0.055, 0.65), pan=-0.35), 0.0)
+    put(y, stereo(_kalimba_note(78, 0.26, 0.52), pan=-0.25), 0.045)  # F#5
+    put(y, stereo(_kalimba_note(81, 0.36, 0.72), pan=0.35), 0.105)   # A5
+    return reverb(y, decay=0.75, mix=0.18, tone=7200)
+
+
+def sfx_slide2() -> np.ndarray:
+    """Alive crisp organic finger-snap + bouncy syncopated two-tone sparkle (E5 -> A5 + D6)."""
+    y = np.zeros((secs(0.55), 2))
+    n = secs(0.09)
+    t = tt(n)
+    wood = np.sin(2.0 * np.pi * (520.0 + 480.0 * np.exp(-t * 120.0)) * t) * np.exp(-t * 75.0) * 0.55
+    crisp = filt(noise(n, 77), "band", [1800, 6200]) * np.exp(-t * 65.0) * 0.60
+    put(y, stereo((wood + crisp) * 0.55, pan=-0.30), 0.0)
+    put(y, stereo(_kalimba_note(76, 0.24, 0.56), pan=-0.15), 0.032)  # E5
+    put(y, stereo(_kalimba_note(81, 0.34, 0.74), pan=0.30), 0.095)   # A5
+    put(y, stereo(_kalimba_note(86, 0.28, 0.26), pan=0.45), 0.102)   # D6 glint
+    return reverb(y, decay=0.80, mix=0.22, tone=7200)
 
 
 def sfx_tap() -> np.ndarray:
@@ -387,6 +420,7 @@ def build_sfx() -> None:
         ("ping4", lambda: sfx_ping(78, pan=0.25)),
         ("reveal", sfx_reveal),
         ("slide", sfx_slide),
+        ("slide2", sfx_slide2),
         ("tap", sfx_tap),
         ("shutter", sfx_shutter),
         ("chime", sfx_chime),
@@ -397,7 +431,7 @@ def build_sfx() -> None:
         if pk > 1e-6:
             y = y * (0.90 / pk)
         save_wav(SFX_DIR / f"{name}.wav", y)
-    print("  sfx ping1..4, reveal, slide, tap, shutter, chime")
+    print("  sfx ping1..4, reveal, slide, slide2, tap, shutter, chime")
 
 
 # Fresh 124 BPM Sleek Future-Garage / Modern Tech-House Groove ----------------

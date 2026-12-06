@@ -193,7 +193,7 @@ const CUES: Cue[] = checkCues(
 
 const HITS: Hit[] = [
   { name: 'chime', at: 10, volume: 0.52 },
-  ...timeline.map((t) => ({ name: 'slide' as const, at: t.start - 4, volume: 0.44 })),
+  ...timeline.map((t, idx) => ({ name: (idx % 2 === 0 ? 'slide' : 'slide2') as Hit['name'], at: t.start - 2, volume: 0.50 })),
   ...timeline.flatMap((t) =>
     t.shots.flatMap(({ shot, at }) =>
       shot.caps.map((cap) => ({
