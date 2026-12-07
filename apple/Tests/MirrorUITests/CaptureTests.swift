@@ -190,4 +190,32 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(clock(42.9), "0:42")
         XCTAssertEqual(clock(3723), "1:02:03")
     }
+
+    @MainActor func testSinglePhoneBarAlignsShotAndRecordLeftWithFlexSpaceBeforeCaptures() {
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 900),
+                              styleMask: [.borderless], backing: .buffered, defer: true)
+        window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 900))
+        let capturer = Capturer()
+        let bar = CaptureBar(window: window, capturer: capturer)
+        bar.panes = { [(.android, NSRect(x: 0, y: 0, width: 420, height: 900), "Pixel 10 Pro")] }
+        bar.layoutForTesting()
+
+        let single = bar.buttonFrames
+        let rightInset = bar.barFrame.width - single.more.maxX
+        XCTAssertEqual(single.shot.minX, rightInset, "Shot should align flush to the left inset when no target picker is shown")
+        XCTAssertEqual(single.record.minX, single.shot.maxX + 4, "Record should sit right beside Shot")
+        XCTAssertGreaterThan(single.captures.minX - single.record.maxX, 16, "Flexible space should separate Record and Captures")
+        XCTAssertEqual(single.more.minX, single.captures.maxX, "More button should sit beside Captures on the right")
+
+        // With two phones side by side, Shot & Record remain centered between the target picker and Captures
+        window.setFrame(NSRect(x: 100, y: 100, width: 840, height: 900), display: false)
+        bar.panes = {
+            [(.android, NSRect(x: 0, y: 0, width: 414, height: 900), "Pixel 10 Pro"),
+             (.iphone, NSRect(x: 426, y: 0, width: 414, height: 900), "iPhone")]
+        }
+        bar.layoutForTesting()
+        let pair = bar.buttonFrames
+        let midCenter = (pair.shot.minX + pair.record.maxX) / 2
+        XCTAssertEqual(midCenter, bar.barFrame.width / 2, accuracy: 2, "Two-phone bar should keep Shot and Record centered")
+    }
 }

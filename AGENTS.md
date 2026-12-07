@@ -13,7 +13,7 @@
   - `cargo test`
   - `cargo clippy --all-targets -- -D warnings`
   - `cargo build --release`
-- Before committing changes under `apple/`, run `swift test` there and `scripts/bundle-app.sh`.
+- Before committing changes under `apple/`, run `swift test` there, bundle, and reinstall `/Applications/Twin.app` (see below).
 
 ## Patch Release Shipping
 When Ovi asks to ship a patch release:
@@ -25,7 +25,8 @@ When Ovi asks to ship a patch release:
 ## Reinstall after every CLI/app change (required)
 Any change to `crates/twin` (the `twin` CLI), `crates/twin-app` (the menu bar
 app) or `apple/` (Twin Mirror, dmb, dmb-hid) MUST be followed by a rebuild,
-reinstall, and restart so the installed tools match the source and the running
+reinstall, and restart automatically (do not skip it or ask first, even when a
+mirror window is open) so the installed tools match the source and the running
 menu bar app is not left stale:
 - `cargo build --release`
 - `install -m 755 target/release/twin /Users/ovitrif/.local/bin/twin` and `ln -sf twin /Users/ovitrif/.local/bin/awb`

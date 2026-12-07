@@ -3,8 +3,9 @@ import AVFoundation
 
 // The capture bar: a glass strip under the phones, the same material as the
 // title bar, shown while the pointer is over the window and kept up while
-// recording. Left: the target (both phones, or one). Middle: Shot and
-// Record, or the recording's Pause and Stop. Right: Captures and the
+// recording. Left: the target (both phones, or one), or Shot and Record when
+// only one phone is open and idle. Middle: Shot and Record (when the target
+// picker is shown), or the recording's Pause and Stop. Right: Captures and the
 // capture settings, both native menus. Everything it opens (the menus and
 // the saved thumbnail) drops below it, one at a time, never over a phone.
 // The title bar above the phones is the window styler's and stays as it is.
@@ -45,6 +46,10 @@ final class CaptureBar: NSObject {
     private let recordDot = RecordDot(frame: NSRect(x: 0, y: 0, width: 12, height: 12))
     private let captures = BarButton(symbol: "photo.on.rectangle", title: "Captures", tooltip: "Captures ⇧⌘C")
     private let more = BarButton(symbol: "ellipsis", title: "", tooltip: "Capture settings")
+
+    var buttonFrames: (shot: NSRect, record: NSRect, captures: NSRect, more: NSRect) {
+        (shot.frame, record.frame, captures.frame, more.frame)
+    }
     // Recording
     private let liveDot = RecordDot(frame: NSRect(x: 0, y: 0, width: 9, height: 9))
     private let timerLabel = NSTextField(labelWithString: "0:00")
@@ -297,6 +302,8 @@ final class CaptureBar: NSObject {
         layout()
     }
 
+    func layoutForTesting() { refresh() }
+
     private func updateClock() {
         timerLabel.stringValue = clock(capturer.elapsed)
         timerLabel.sizeToFit()
@@ -345,7 +352,8 @@ final class CaptureBar: NSObject {
         let middle = [shot, record, pause, stop].filter { !$0.isHidden }
         let middleWidth = middle.map(\.frame.width).reduce(0, +) + CGFloat(max(0, middle.count - 1)) * 4
         let right = more.frame.width + captures.frame.width
-        return barPadding * 2 + left + 16 + middleWidth + 16 + right > width
+        let leftGap: CGFloat = left > 0 ? 16 : 0
+        return barPadding * 2 + left + leftGap + middleWidth + 16 + right > width
     }
 
     private func layout() {
@@ -385,6 +393,7 @@ final class CaptureBar: NSObject {
             }
         }
         let leftEnd = x
+        let hasLeftGroup = !track.isHidden || !liveDot.isHidden
         // Right group, from the right edge
         var rx = size.width - barPadding
         for button in [more, captures] {
@@ -392,11 +401,17 @@ final class CaptureBar: NSObject {
             button.frame.origin = NSPoint(x: rx, y: y)
         }
         let rightStart = rx
-        // Middle group, centered, kept between the two
+        // Middle group: flush left with flexible space before Captures when there
+        // is no left group (single phone, idle); centered between left and right otherwise.
         let middle = ([shot, record, pause, stop] as [BarButton]).filter { !$0.isHidden }
         let middleWidth = middle.map(\.frame.width).reduce(0, +) + CGFloat(max(0, middle.count - 1)) * 4
-        var mx = ((size.width - middleWidth) / 2).rounded()
-        mx = min(max(mx, leftEnd + 8), rightStart - 8 - middleWidth)
+        var mx: CGFloat
+        if hasLeftGroup {
+            mx = ((size.width - middleWidth) / 2).rounded()
+            mx = min(max(mx, leftEnd + 8), rightStart - 8 - middleWidth)
+        } else {
+            mx = barPadding
+        }
         for button in middle {
             button.frame.origin = NSPoint(x: mx, y: y)
             mx += button.frame.width + 4
