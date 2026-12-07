@@ -1240,10 +1240,8 @@ fn plan_auto_mirrors(
         let android_new = !android_mirroring && !auto_mirrored.contains(android_key);
         let iphone_new = !iphone_mirroring && !auto_mirrored.contains(&iphone_key);
 
-        if (android_new && iphone_new)
-            || (android_new && iphone_mirroring)
-            || (iphone_new && android_mirroring)
-        {
+        let both_active = (android_mirroring || android_new) && (iphone_mirroring || iphone_new);
+        if both_active && (android_new || iphone_new) {
             auto_mirrored.insert(android_key.clone());
             auto_mirrored.insert(iphone_key.clone());
             paired_keys = Some((android_key.clone(), iphone_key));
