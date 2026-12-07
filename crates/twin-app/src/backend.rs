@@ -36,7 +36,7 @@ pub struct ToolInfo {
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceInfo {
     pub serial: String,
     pub mirror_key: String,
