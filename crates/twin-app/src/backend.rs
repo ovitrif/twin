@@ -118,6 +118,14 @@ impl PairMirror {
     }
 }
 
+/// A side by side window still opening, tagged with a monotonic start id so a
+/// stop-and-restart during graceful handoff cannot match an earlier start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartingPair {
+    id: u64,
+    pub keys: [String; 2],
+}
+
 pub struct PairingSession {
     pub phase: PairingPhase,
     pub cancel: Arc<AtomicBool>,
@@ -139,7 +147,8 @@ pub struct Shared {
     /// Side by side: one window for an Android phone and an iPhone
     pub pair: Option<PairMirror>,
     /// The two phones' keys of a side by side window still opening
-    pub starting_pair: Option<[String; 2]>,
+    pub starting_pair: Option<StartingPair>,
+    next_pair_start_id: u64,
     pub starting_mirrors: HashSet<String>,
     pub starting_avds: HashSet<String>,
     pub deleting_avds: HashSet<String>,
@@ -955,23 +964,31 @@ fn end_child(mut child: Child) {
 
 /// Asks replaced solo mirrors to quit cleanly (SIGTERM) and waits briefly for
 /// them to release their phone streams before opening Side by side.
-fn stop_children_gracefully(mut children: Vec<Child>) {
+fn stop_children_gracefully(children: Vec<Child>) {
+    stop_children_gracefully_with_timeout(children, Duration::from_secs(2));
+}
+
+fn stop_children_gracefully_with_timeout(mut children: Vec<Child>, timeout: Duration) {
     if children.is_empty() {
         return;
     }
     #[cfg(unix)]
-    for child in &children {
-        let _ = Command::new("kill")
+    for child in &mut children {
+        let signaled = Command::new("/bin/kill")
             .args(["-TERM", &child.id().to_string()])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .status()
+            .is_ok_and(|status| status.success());
+        if !signaled && !matches!(child.try_wait(), Ok(Some(_))) {
+            let _ = child.kill();
+        }
     }
     #[cfg(not(unix))]
     for child in &mut children {
         let _ = child.kill();
     }
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + timeout;
     while !children.is_empty() && Instant::now() < deadline {
         children.retain_mut(|child| !matches!(child.try_wait(), Ok(Some(_))));
         if !children.is_empty() {
@@ -989,7 +1006,7 @@ impl Shared {
         self.pair
             .as_ref()
             .map(|pair| &pair.keys)
-            .or(self.starting_pair.as_ref())
+            .or_else(|| self.starting_pair.as_ref().map(|pair| &pair.keys))
             .map(|keys| keys.to_vec())
             .unwrap_or_default()
     }
@@ -1149,7 +1166,7 @@ pub fn start_iphone_mirror(
 
 /// Marks Side by side as starting and pulls out any solo mirrors of these two
 /// phones so they can close cleanly before the paired window connects.
-fn begin_pair_start(state: &mut Shared, keys: [String; 2]) -> Option<Vec<Child>> {
+fn begin_pair_start(state: &mut Shared, keys: [String; 2]) -> Option<(u64, Vec<Child>)> {
     state.reap_finished_mirrors();
     if state.pair.is_some() || state.starting_pair.is_some() {
         state.log("Side by side is already open");
@@ -1162,8 +1179,17 @@ fn begin_pair_start(state: &mut Shared, keys: [String; 2]) -> Option<Vec<Child>>
             replaced.push(child);
         }
     }
-    state.starting_pair = Some(keys);
-    Some(replaced)
+    state.next_pair_start_id += 1;
+    let id = state.next_pair_start_id;
+    state.starting_pair = Some(StartingPair { id, keys });
+    Some((id, replaced))
+}
+
+fn pair_start_still_wanted(state: &Shared, start_id: u64) -> bool {
+    state
+        .starting_pair
+        .as_ref()
+        .is_some_and(|pair| pair.id == start_id)
 }
 
 /// Opens side by side for this Android phone and this iPhone.
@@ -1175,22 +1201,23 @@ pub fn start_pair(
     options: PairOptions,
 ) {
     let keys = [device.mirror_key.clone(), iphone_mirror_key(&iphone)];
-    let Some(replaced) = begin_pair_start(&mut shared.lock().unwrap(), keys.clone()) else {
+    let Some((start_id, replaced)) = begin_pair_start(&mut shared.lock().unwrap(), keys.clone())
+    else {
         return;
     };
     ctx.request_repaint();
 
     thread::spawn(move || {
         stop_children_gracefully(replaced);
-        // Stop both, pressed while replaced solo windows closed, cancels the start
-        if shared.lock().unwrap().starting_pair.as_ref() != Some(&keys) {
+        // Stop both (or a stop + restart) while replaced solo windows closed cancels this start
+        if !pair_start_still_wanted(&shared.lock().unwrap(), start_id) {
             return;
         }
         let result =
             Dmb::resolve().and_then(|dmb| dmb.spawn_pair(&device.serial, &iphone.udid, &options));
         let mut state = shared.lock().unwrap();
         // Stop both, pressed while it opened, cleared the start
-        let wanted = state.starting_pair.as_ref() == Some(&keys);
+        let wanted = pair_start_still_wanted(&state, start_id);
         if wanted {
             state.starting_pair = None;
         }
@@ -2110,14 +2137,12 @@ mod tests {
             ..Shared::default()
         };
 
-        let replaced =
-            begin_pair_start(&mut state, ["pixel".to_string(), "ios:iphone".to_string()])
-                .expect("pair should start");
+        let keys = ["pixel".to_string(), "ios:iphone".to_string()];
+        let (first_id, replaced) =
+            begin_pair_start(&mut state, keys.clone()).expect("pair should start");
         assert_eq!(replaced.len(), 1);
-        assert_eq!(
-            state.starting_pair,
-            Some(["pixel".to_string(), "ios:iphone".to_string()])
-        );
+        assert!(pair_start_still_wanted(&state, first_id));
+        assert_eq!(state.pair_keys(), keys.to_vec());
         // Paired phones' solo entries are cleared; unrelated phones stay tracked
         assert!(!state.mirrors.contains_key("pixel"));
         assert!(!state.starting_mirrors.contains("ios:iphone"));
@@ -2125,9 +2150,15 @@ mod tests {
         assert!(state.starting_mirrors.contains("other-starting"));
 
         // Second start while opening is ignored
-        assert!(
-            begin_pair_start(&mut state, ["pixel".to_string(), "ios:iphone".to_string()]).is_none()
-        );
+        assert!(begin_pair_start(&mut state, keys.clone()).is_none());
+
+        // Stop + restart for the same phones bumps the start id so an older worker won't match
+        state.starting_pair = None;
+        let (second_id, _) =
+            begin_pair_start(&mut state, keys).expect("restarted pair should get a new id");
+        assert_ne!(first_id, second_id);
+        assert!(!pair_start_still_wanted(&state, first_id));
+        assert!(pair_start_still_wanted(&state, second_id));
 
         stop_children_gracefully(replaced);
         if let Some(child) = state.mirrors.remove("other-android") {
@@ -2136,14 +2167,59 @@ mod tests {
     }
 
     #[test]
-    fn stop_children_gracefully_terminates_on_sigterm() {
-        let child = Command::new("sh")
-            .args(["-c", "trap 'exit 0' TERM; while :; do sleep 1; done"])
+    fn stop_children_gracefully_terminates_on_sigterm_and_kills_on_timeout() {
+        // Ready-synced child that handles SIGTERM exits cleanly right away
+        let mut graceful = Command::new("sh")
+            .args(["-c", "trap 'exit 0' TERM; echo ready; sleep 30 & wait $!"])
+            .stdout(Stdio::piped())
             .spawn()
             .unwrap();
+        let mut line = String::new();
+        BufReader::new(graceful.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line.trim(), "ready");
         let started = Instant::now();
-        stop_children_gracefully(vec![child]);
-        assert!(started.elapsed() < Duration::from_secs(2));
+        stop_children_gracefully_with_timeout(vec![graceful], Duration::from_secs(2));
+        assert!(started.elapsed() < Duration::from_secs(1));
+
+        // Child ignoring SIGTERM hits the timeout and falls back to SIGKILL
+        let mut stubborn = Command::new("sh")
+            .args(["-c", "trap '' TERM; echo ready; exec sleep 30"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        line.clear();
+        BufReader::new(stubborn.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line.trim(), "ready");
+        let pid = stubborn.id();
+        let started = Instant::now();
+        stop_children_gracefully_with_timeout(vec![stubborn], Duration::from_millis(120));
+        assert!(started.elapsed() >= Duration::from_millis(100));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        // Give the reaper thread a moment, then verify the stubborn process is gone
+        let kill_deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < kill_deadline {
+            let alive = Command::new("/bin/kill")
+                .args(["-0", &pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success());
+            if !alive {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let still_alive = Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        assert!(!still_alive);
     }
 
     #[test]

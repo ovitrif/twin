@@ -950,7 +950,10 @@ impl App {
         }
 
         let (snapshot, mirroring, pair_active) = {
-            let state = self.shared.lock().unwrap();
+            let mut state = self.shared.lock().unwrap();
+            // Drop mirrors whose window just closed so a newly plugged-in phone
+            // never promotes a stale, already-closed mirror back into Side by side
+            state.reap_finished_mirrors();
             let mut mirroring = state.mirrors.keys().cloned().collect::<HashSet<String>>();
             mirroring.extend(state.starting_mirrors.iter().cloned());
             // A phone in an open pair is already shown
@@ -1215,6 +1218,13 @@ fn plan_auto_mirrors(
         .collect::<HashSet<_>>();
     present.extend(snapshot.iphones.iter().map(backend::iphone_mirror_key));
     auto_mirrored.retain(|key| present.contains(key));
+    // Remember phones already mirroring when Mirror when connected is enabled,
+    // so manually closing them later does not immediately reopen them
+    for key in mirroring {
+        if present.contains(key) {
+            auto_mirrored.insert(key.clone());
+        }
+    }
 
     let mut actions = Vec::new();
     let mut paired_keys: Option<(String, String)> = None;
@@ -3100,7 +3110,13 @@ impl App {
             let pair_keys = state.pair_keys();
             // A phone hidden from the pair is not mirroring; one opening is
             mirrors.extend(state.pair.iter().flat_map(|pair| pair.shown_keys()));
-            mirrors.extend(state.starting_pair.iter().flatten().cloned());
+            mirrors.extend(
+                state
+                    .starting_pair
+                    .iter()
+                    .flat_map(|pair| pair.keys.iter())
+                    .cloned(),
+            );
             (
                 state.snapshot.clone(),
                 (mirrors, pair_keys),
@@ -4829,7 +4845,60 @@ mod tests {
             false,
             &mut seen,
         );
-        assert_eq!(actions, vec![AutoMirrorAction::Pair { android, iphone }]);
+        assert_eq!(
+            actions,
+            vec![AutoMirrorAction::Pair {
+                android: android.clone(),
+                iphone: iphone.clone()
+            }]
+        );
+
+        // Already mirroring before auto-mirror was enabled: closing it later does not reopen it
+        let mut seen = HashSet::new();
+        let mirroring = HashSet::from([android.mirror_key.clone()]);
+        assert!(
+            plan_auto_mirrors(
+                &snapshot_with(vec![android.clone()], vec![]),
+                true,
+                &mirroring,
+                false,
+                &mut seen,
+            )
+            .is_empty()
+        );
+        assert!(
+            plan_auto_mirrors(
+                &snapshot_with(vec![android.clone()], vec![]),
+                true,
+                &HashSet::new(),
+                false,
+                &mut seen,
+            )
+            .is_empty()
+        );
+
+        // When a pair is already open, an additional phone connects solo without replacing the pair
+        let extra_android = device_info("pixel-2", true);
+        let mut seen = HashSet::from([android.mirror_key.clone(), iphone_key.clone()]);
+        let mirroring = HashSet::from([android.mirror_key.clone(), iphone_key.clone()]);
+        let actions = plan_auto_mirrors(
+            &snapshot_with(
+                vec![android.clone(), extra_android.clone()],
+                vec![iphone.clone()],
+            ),
+            true,
+            &mirroring,
+            true,
+            &mut seen,
+        );
+        assert_eq!(actions, vec![AutoMirrorAction::Android(extra_android)]);
+
+        // Without scrcpy/Twin Mirror available, only iPhone auto-mirrors solo
+        let mut snap = snapshot_with(vec![android], vec![iphone.clone()]);
+        snap.mirror.available = false;
+        let mut seen = HashSet::new();
+        let actions = plan_auto_mirrors(&snap, true, &HashSet::new(), false, &mut seen);
+        assert_eq!(actions, vec![AutoMirrorAction::Iphone(iphone)]);
     }
 
     fn iphone_info(udid: &str) -> twin_core::dmb::Iphone {

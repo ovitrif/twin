@@ -80,25 +80,14 @@ func launch(_ binary: String, _ arguments: [String]) throws -> pid_t {
     return try result.get()
 }
 
-/// Set by SIGTERM when the menu bar app replaces a solo mirror with Side by side.
-private var termRequested: sig_atomic_t = 0
-
-/// Stays alive while `pid` runs. On SIGTERM, asks Twin Mirror to quit cleanly
-/// so its phone streams close before the next mirror connects, then waits for
-/// it to exit (at most 1.5 s).
-func waitForMirror(_ pid: pid_t) {
-    termRequested = 0
-    signal(SIGTERM) { _ in termRequested = 1 }
-    var deadline: Date?
-    while kill(pid, 0) == 0 {
-        if termRequested != 0 && deadline == nil {
-            if NSRunningApplication(processIdentifier: pid)?.terminate() != true {
-                kill(pid, SIGTERM)
-            }
-            deadline = Date().addingTimeInterval(1.5)
+/// Installs a SIGTERM listener for `--wait` commands before `launch()` so a
+/// promotion arriving mid-launch quits Twin Mirror cleanly instead of leaving
+/// an orphan window.
+func makeWaitSession(_ wait: Bool) -> MirrorWaitSession {
+    MirrorWaitSession(installSignalHandler: wait) { pid in
+        if NSRunningApplication(processIdentifier: pid)?.terminate() != true {
+            kill(pid, SIGTERM)
         }
-        if let deadline, Date() >= deadline { break }
-        usleep(deadline == nil ? 250_000 : 25_000)
     }
 }
 
@@ -115,6 +104,7 @@ func devices(_ args: [String]) {
         default: passthrough.append(arg)
         }
     }
+    let session = makeWaitSession(wait)
     guard let serial else { fail("devices needs --serial, the Android phone's adb serial") }
     let phones: [Device]
     do { phones = try Devices.list().filter(\.wired) } catch { fail("\(error)") }
@@ -122,6 +112,7 @@ func devices(_ args: [String]) {
         fail("no iPhone on USB; plug one in and tap Trust on it")
     }
     guard let binary = twinBinary() else { fail("Twin Mirror not found; reinstall Twin") }
+    if session.isTerminated { return }
     try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
     var arguments = ["--serial", serial, "--udid", iphone.udid, "--name", iphone.name, "--product", iphone.productType,
                      "--log", stateDir.appendingPathComponent("devices.log").path] + passthrough
@@ -129,7 +120,7 @@ func devices(_ args: [String]) {
     let pid: pid_t
     do { pid = try launch(binary, arguments) } catch { fail("cannot start Twin: \(error.localizedDescription)") }
     print("Showing \(serial) and \(iphone.name)")
-    if wait { waitForMirror(pid) }
+    if wait { session.wait(for: pid) }
 }
 
 /// The Android phone `serial` alone in Twin Mirror, through its scrcpy client
@@ -145,15 +136,17 @@ func android(_ args: [String]) {
         default: passthrough.append(arg)
         }
     }
+    let session = makeWaitSession(wait)
     guard let serial else { fail("android needs --serial, the phone's adb serial") }
     guard let binary = twinBinary() else { fail("Twin Mirror not found; reinstall Twin") }
+    if session.isTerminated { return }
     try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
     var arguments = ["--serial", serial, "--log", stateDir.appendingPathComponent("android.log").path] + passthrough
     if wait { arguments += ["--parent", "\(getpid())"] }
     let pid: pid_t
     do { pid = try launch(binary, arguments) } catch { fail("cannot start Twin: \(error.localizedDescription)") }
     print("Showing \(serial)")
-    if wait { waitForMirror(pid) }
+    if wait { session.wait(for: pid) }
 }
 
 func status(json: Bool) {
@@ -187,18 +180,24 @@ func mirror(_ args: [String]) {
         default: passthrough.append(arg)
         }
     }
+    let session = makeWaitSession(wait)
     let devices: [Device]
     do { devices = try Devices.list().filter(\.wired) } catch { fail("\(error)") }
     guard let device = udid.map({ u in devices.first { $0.udid == u } }) ?? devices.first else {
         fail(udid.map { "no iPhone with UDID \($0) on USB" } ?? "no iPhone on USB; plug one in and tap Trust on it")
     }
     if let pid = mirrorPID(device.udid) {
+        if session.isTerminated {
+            if wait { session.wait(for: pid) }
+            return
+        }
         NSRunningApplication(processIdentifier: pid)?.activate()
         print("Already mirroring \(device.name)")
-        if wait { waitForMirror(pid) }
+        if wait { session.wait(for: pid) }
         return
     }
     guard let binary = twinBinary() else { fail("Twin Mirror not found; reinstall Twin") }
+    if session.isTerminated { return }
     try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
     let log = stateDir.appendingPathComponent("mirror-\(device.udid).log")
     var arguments = ["--name", device.name, "--udid", device.udid, "--product", device.productType,
@@ -209,7 +208,7 @@ func mirror(_ args: [String]) {
     try? "\(pid)\n".write(to: pidFile(device.udid), atomically: true, encoding: .utf8)
     if wait {
         print("Mirroring \(device.name)")
-        waitForMirror(pid)
+        session.wait(for: pid)
         return
     }
     print("Mirroring \(device.name)")
