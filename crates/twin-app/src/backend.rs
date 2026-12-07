@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
-use std::process::Child;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -953,6 +953,36 @@ fn end_child(mut child: Child) {
     });
 }
 
+/// Asks replaced solo mirrors to quit cleanly (SIGTERM) and waits briefly for
+/// them to release their phone streams before opening Side by side.
+fn stop_children_gracefully(mut children: Vec<Child>) {
+    if children.is_empty() {
+        return;
+    }
+    #[cfg(unix)]
+    for child in &children {
+        let _ = Command::new("kill")
+            .args(["-TERM", &child.id().to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(unix))]
+    for child in &mut children {
+        let _ = child.kill();
+    }
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !children.is_empty() && Instant::now() < deadline {
+        children.retain_mut(|child| !matches!(child.try_wait(), Ok(Some(_))));
+        if !children.is_empty() {
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+    for child in children {
+        end_child(child);
+    }
+}
+
 impl Shared {
     /// The keys of the phones in the side by side window, open or opening
     pub fn pair_keys(&self) -> Vec<String> {
@@ -1117,6 +1147,25 @@ pub fn start_iphone_mirror(
     });
 }
 
+/// Marks Side by side as starting and pulls out any solo mirrors of these two
+/// phones so they can close cleanly before the paired window connects.
+fn begin_pair_start(state: &mut Shared, keys: [String; 2]) -> Option<Vec<Child>> {
+    state.reap_finished_mirrors();
+    if state.pair.is_some() || state.starting_pair.is_some() {
+        state.log("Side by side is already open");
+        return None;
+    }
+    let mut replaced = Vec::new();
+    for key in &keys {
+        state.starting_mirrors.remove(key);
+        if let Some(child) = state.mirrors.remove(key) {
+            replaced.push(child);
+        }
+    }
+    state.starting_pair = Some(keys);
+    Some(replaced)
+}
+
 /// Opens side by side for this Android phone and this iPhone.
 pub fn start_pair(
     shared: Arc<Mutex<Shared>>,
@@ -1126,18 +1175,17 @@ pub fn start_pair(
     options: PairOptions,
 ) {
     let keys = [device.mirror_key.clone(), iphone_mirror_key(&iphone)];
-    {
-        let mut state = shared.lock().unwrap();
-        state.reap_finished_mirrors();
-        if state.pair.is_some() || state.starting_pair.is_some() {
-            state.log("Side by side is already open");
-            return;
-        }
-        state.starting_pair = Some(keys.clone());
-    }
+    let Some(replaced) = begin_pair_start(&mut shared.lock().unwrap(), keys.clone()) else {
+        return;
+    };
     ctx.request_repaint();
 
     thread::spawn(move || {
+        stop_children_gracefully(replaced);
+        // Stop both, pressed while replaced solo windows closed, cancels the start
+        if shared.lock().unwrap().starting_pair.as_ref() != Some(&keys) {
+            return;
+        }
         let result =
             Dmb::resolve().and_then(|dmb| dmb.spawn_pair(&device.serial, &iphone.udid, &options));
         let mut state = shared.lock().unwrap();
@@ -2044,6 +2092,58 @@ mod tests {
         ];
         publish_snapshot(&mut state, snapshot(vec![emulator], avds), 0);
         assert_eq!(state.starting_avds, HashSet::from(["Other".to_string()]));
+    }
+
+    #[test]
+    fn starting_pair_replaces_solo_mirrors_for_both_phones_only() {
+        let android_solo = Command::new("sleep").arg("30").spawn().unwrap();
+        let other_solo = Command::new("sleep").arg("30").spawn().unwrap();
+        let mut state = Shared {
+            mirrors: HashMap::from([
+                ("pixel".to_string(), android_solo),
+                ("other-android".to_string(), other_solo),
+            ]),
+            starting_mirrors: HashSet::from([
+                "ios:iphone".to_string(),
+                "other-starting".to_string(),
+            ]),
+            ..Shared::default()
+        };
+
+        let replaced =
+            begin_pair_start(&mut state, ["pixel".to_string(), "ios:iphone".to_string()])
+                .expect("pair should start");
+        assert_eq!(replaced.len(), 1);
+        assert_eq!(
+            state.starting_pair,
+            Some(["pixel".to_string(), "ios:iphone".to_string()])
+        );
+        // Paired phones' solo entries are cleared; unrelated phones stay tracked
+        assert!(!state.mirrors.contains_key("pixel"));
+        assert!(!state.starting_mirrors.contains("ios:iphone"));
+        assert!(state.mirrors.contains_key("other-android"));
+        assert!(state.starting_mirrors.contains("other-starting"));
+
+        // Second start while opening is ignored
+        assert!(
+            begin_pair_start(&mut state, ["pixel".to_string(), "ios:iphone".to_string()]).is_none()
+        );
+
+        stop_children_gracefully(replaced);
+        if let Some(child) = state.mirrors.remove("other-android") {
+            end_child(child);
+        }
+    }
+
+    #[test]
+    fn stop_children_gracefully_terminates_on_sigterm() {
+        let child = Command::new("sh")
+            .args(["-c", "trap 'exit 0' TERM; while :; do sleep 1; done"])
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        stop_children_gracefully(vec![child]);
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

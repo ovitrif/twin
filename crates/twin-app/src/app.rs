@@ -1659,6 +1659,48 @@ fn mirror_look(mirroring: bool, ready: bool) -> kit::ButtonLook {
     }
 }
 
+/// What clicking the Side by side header does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PairHeaderAction {
+    StartPair,
+    StopPair,
+}
+
+/// What clicking a phone's Play/Stop button inside the Side by side card does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PairPhoneAction {
+    StartSolo,
+    StopSolo,
+    PromoteToPair,
+    TogglePairPane { show: bool },
+}
+
+fn pair_header_action(pair_active: bool) -> PairHeaderAction {
+    if pair_active {
+        PairHeaderAction::StopPair
+    } else {
+        PairHeaderAction::StartPair
+    }
+}
+
+fn pair_phone_action(
+    paired: bool,
+    mirroring: bool,
+    other_mirroring: bool,
+    pair_active: bool,
+    can_pair: bool,
+) -> PairPhoneAction {
+    if paired {
+        PairPhoneAction::TogglePairPane { show: !mirroring }
+    } else if mirroring {
+        PairPhoneAction::StopSolo
+    } else if !pair_active && other_mirroring && can_pair {
+        PairPhoneAction::PromoteToPair
+    } else {
+        PairPhoneAction::StartSolo
+    }
+}
+
 /// `in_pair`: the button hides or shows this phone's side of an open pair
 fn mirror_tooltip(mirroring: bool, in_pair: bool) -> &'static str {
     match (mirroring, in_pair) {
@@ -3012,10 +3054,10 @@ impl App {
                     let iphone_paired = pair_keys.contains(&iphone_key);
                     let android_mirroring = mirrors.contains(&android.mirror_key);
                     let iphone_mirroring = mirrors.contains(&iphone_key);
-                    // An open pair shows as one to stop, whichever phones
-                    // now sort first
-                    let any = android_mirroring || iphone_mirroring || !pair_keys.is_empty();
-                    let both = if any {
+                    // Side by side is active only when a real pair window is open
+                    // or opening, never when phones are mirroring in solo windows
+                    let pair_active = !pair_keys.is_empty();
+                    let both = if pair_active {
                         kit::ButtonLook::Active
                     } else if scrcpy_ok {
                         kit::ButtonLook::Normal
@@ -3024,13 +3066,13 @@ impl App {
                     };
                     let clicked = pair_header(
                         ui,
-                        if any {
+                        if pair_active {
                             theme::green()
                         } else {
                             theme::heading()
                         },
                         both,
-                        if any {
+                        if pair_active {
                             "Stop both"
                         } else {
                             "Mirror both side by side"
@@ -3038,58 +3080,88 @@ impl App {
                     );
                     // Any open pair closes, even one whose phones now sort differently
                     if clicked {
-                        if !pair_keys.is_empty() {
-                            backend::stop_pair(shared);
-                        } else if any {
-                            if android_mirroring {
-                                backend::stop_mirror(shared, &android.mirror_key);
-                            }
-                            if iphone_mirroring {
-                                backend::stop_mirror(shared, &iphone_key);
-                            }
-                        } else {
-                            backend::start_pair(
+                        match pair_header_action(pair_active) {
+                            PairHeaderAction::StopPair => backend::stop_pair(shared),
+                            PairHeaderAction::StartPair => backend::start_pair(
                                 shared.clone(),
                                 ctx.clone(),
                                 android.clone(),
                                 iphone.clone(),
                                 settings.pair_options(),
-                            );
+                            ),
                         }
                     }
                     kit::row_divider(ui);
                     phones_block(ui, |ui| {
                         // In an open pair, a phone's button hides or shows
-                        // its side of the window
+                        // its side of the window; when only the other phone is
+                        // mirroring solo, Play promotes both into Side by side
+                        let android_action = pair_phone_action(
+                            android_paired,
+                            android_mirroring,
+                            iphone_mirroring,
+                            pair_active,
+                            scrcpy_ok,
+                        );
                         if android_phone_row(
                             ui,
                             android,
                             android_mirroring,
                             scrcpy_ok,
-                            android_paired,
+                            android_paired || android_action == PairPhoneAction::PromoteToPair,
                         ) {
-                            if android_paired {
-                                backend::set_pair_pane(shared, ctx, 0, !android_mirroring);
-                            } else if android_mirroring {
-                                backend::stop_mirror(shared, &android.mirror_key);
-                            } else {
-                                backend::start_mirror(
+                            match android_action {
+                                PairPhoneAction::TogglePairPane { show } => {
+                                    backend::set_pair_pane(shared, ctx, 0, show);
+                                }
+                                PairPhoneAction::StopSolo => {
+                                    backend::stop_mirror(shared, &android.mirror_key);
+                                }
+                                PairPhoneAction::PromoteToPair => backend::start_pair(
+                                    shared.clone(),
+                                    ctx.clone(),
+                                    android.clone(),
+                                    iphone.clone(),
+                                    settings.pair_options(),
+                                ),
+                                PairPhoneAction::StartSolo => backend::start_mirror(
                                     shared.clone(),
                                     ctx.clone(),
                                     android.clone(),
                                     settings.scrcpy_options(),
                                     settings.pair_options(),
-                                );
+                                ),
                             }
                         }
                         ui.add_space(16.0);
-                        if iphone_phone_row(ui, iphone, iphone_mirroring, iphone_paired) {
-                            if iphone_paired {
-                                backend::set_pair_pane(shared, ctx, 1, !iphone_mirroring);
-                            } else if iphone_mirroring {
-                                backend::stop_mirror(shared, &iphone_key);
-                            } else {
-                                backend::start_iphone_mirror(
+                        let iphone_action = pair_phone_action(
+                            iphone_paired,
+                            iphone_mirroring,
+                            android_mirroring,
+                            pair_active,
+                            scrcpy_ok,
+                        );
+                        if iphone_phone_row(
+                            ui,
+                            iphone,
+                            iphone_mirroring,
+                            iphone_paired || iphone_action == PairPhoneAction::PromoteToPair,
+                        ) {
+                            match iphone_action {
+                                PairPhoneAction::TogglePairPane { show } => {
+                                    backend::set_pair_pane(shared, ctx, 1, show);
+                                }
+                                PairPhoneAction::StopSolo => {
+                                    backend::stop_mirror(shared, &iphone_key);
+                                }
+                                PairPhoneAction::PromoteToPair => backend::start_pair(
+                                    shared.clone(),
+                                    ctx.clone(),
+                                    android.clone(),
+                                    iphone.clone(),
+                                    settings.pair_options(),
+                                ),
+                                PairPhoneAction::StartSolo => backend::start_iphone_mirror(
                                     shared.clone(),
                                     ctx.clone(),
                                     iphone.clone(),
@@ -3097,7 +3169,7 @@ impl App {
                                     &settings.iphone_title,
                                     settings.touch_pointer,
                                     settings.always_on_top,
-                                );
+                                ),
                             }
                         }
                     });
@@ -4090,6 +4162,45 @@ mod tests {
 
     const WIDTH: f64 = 420.0;
     const MARGIN: f64 = 8.0;
+
+    #[test]
+    fn side_by_side_header_is_active_only_for_an_open_pair() {
+        assert_eq!(pair_header_action(false), PairHeaderAction::StartPair);
+        assert_eq!(pair_header_action(true), PairHeaderAction::StopPair);
+    }
+
+    #[test]
+    fn side_by_side_row_promotes_solo_mirror_into_pair_window() {
+        use PairPhoneAction::*;
+        // Solo Android already open, user taps Play on iPhone -> promote into one pair window
+        assert_eq!(
+            pair_phone_action(false, false, true, false, true),
+            PromoteToPair
+        );
+        // Solo Android open, user taps Stop on Android -> stops solo mirror
+        assert_eq!(pair_phone_action(false, true, false, false, true), StopSolo);
+        // Neither phone mirroring, user taps Play on one -> opens solo mirror
+        assert_eq!(
+            pair_phone_action(false, false, false, false, true),
+            StartSolo
+        );
+        // Without scrcpy/Twin Mirror available, iPhone Play stays solo
+        assert_eq!(
+            pair_phone_action(false, false, true, false, false),
+            StartSolo
+        );
+        // If another pair is already open, tapping an unpaired phone stays solo
+        assert_eq!(pair_phone_action(false, false, true, true, true), StartSolo);
+        // Inside an open pair, each phone hides or shows its own slot
+        assert_eq!(
+            pair_phone_action(true, true, true, true, true),
+            TogglePairPane { show: false }
+        );
+        assert_eq!(
+            pair_phone_action(true, false, true, true, true),
+            TogglePairPane { show: true }
+        );
+    }
 
     #[test]
     fn escape_leaves_a_field_then_closes_the_dialog_then_hides() {

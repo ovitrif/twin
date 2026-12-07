@@ -80,6 +80,28 @@ func launch(_ binary: String, _ arguments: [String]) throws -> pid_t {
     return try result.get()
 }
 
+/// Set by SIGTERM when the menu bar app replaces a solo mirror with Side by side.
+private var termRequested: sig_atomic_t = 0
+
+/// Stays alive while `pid` runs. On SIGTERM, asks Twin Mirror to quit cleanly
+/// so its phone streams close before the next mirror connects, then waits for
+/// it to exit (at most 1.5 s).
+func waitForMirror(_ pid: pid_t) {
+    termRequested = 0
+    signal(SIGTERM) { _ in termRequested = 1 }
+    var deadline: Date?
+    while kill(pid, 0) == 0 {
+        if termRequested != 0 && deadline == nil {
+            if NSRunningApplication(processIdentifier: pid)?.terminate() != true {
+                kill(pid, SIGTERM)
+            }
+            deadline = Date().addingTimeInterval(1.5)
+        }
+        if let deadline, Date() >= deadline { break }
+        usleep(deadline == nil ? 250_000 : 25_000)
+    }
+}
+
 func devices(_ args: [String]) {
     var udid: String?, serial: String?
     var wait = false
@@ -107,7 +129,7 @@ func devices(_ args: [String]) {
     let pid: pid_t
     do { pid = try launch(binary, arguments) } catch { fail("cannot start Twin: \(error.localizedDescription)") }
     print("Showing \(serial) and \(iphone.name)")
-    if wait { while kill(pid, 0) == 0 { usleep(250_000) } }
+    if wait { waitForMirror(pid) }
 }
 
 /// The Android phone `serial` alone in Twin Mirror, through its scrcpy client
@@ -131,7 +153,7 @@ func android(_ args: [String]) {
     let pid: pid_t
     do { pid = try launch(binary, arguments) } catch { fail("cannot start Twin: \(error.localizedDescription)") }
     print("Showing \(serial)")
-    if wait { while kill(pid, 0) == 0 { usleep(250_000) } }
+    if wait { waitForMirror(pid) }
 }
 
 func status(json: Bool) {
@@ -173,7 +195,7 @@ func mirror(_ args: [String]) {
     if let pid = mirrorPID(device.udid) {
         NSRunningApplication(processIdentifier: pid)?.activate()
         print("Already mirroring \(device.name)")
-        if wait { while kill(pid, 0) == 0 { usleep(250_000) } }
+        if wait { waitForMirror(pid) }
         return
     }
     guard let binary = twinBinary() else { fail("Twin Mirror not found; reinstall Twin") }
@@ -187,7 +209,7 @@ func mirror(_ args: [String]) {
     try? "\(pid)\n".write(to: pidFile(device.udid), atomically: true, encoding: .utf8)
     if wait {
         print("Mirroring \(device.name)")
-        while kill(pid, 0) == 0 { usleep(250_000) }
+        waitForMirror(pid)
         return
     }
     print("Mirroring \(device.name)")
