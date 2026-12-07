@@ -29,3 +29,53 @@ import Testing
     #expect(MirrorPIDFile.read(file) { _ in "com.apple.Safari" } == nil)
     #expect(!FileManager.default.fileExists(atPath: file.path))
 }
+
+@Test func mirrorWaitSessionForwardsTerminateBeforeAndDuringWait() {
+    // Termination arriving before wait(for:) still forwards once and stops within grace
+    let lock = NSLock()
+    var forwarded: [pid_t] = []
+    var alive = true
+    let pre = MirrorWaitSession(installSignalHandler: false) { pid in
+        lock.lock()
+        forwarded.append(pid)
+        alive = false
+        lock.unlock()
+    }
+    pre.requestTerminate()
+    #expect(pre.isTerminated)
+    let started = Date()
+    pre.wait(for: 9001, grace: 1.0) { _ in
+        lock.lock(); defer { lock.unlock() }
+        return alive
+    }
+    #expect(forwarded == [9001])
+    #expect(Date().timeIntervalSince(started) < 0.5)
+
+    // Termination arriving mid-wait wakes immediately and exits once the mirror ends
+    forwarded = []
+    alive = true
+    let mid = MirrorWaitSession(installSignalHandler: false) { pid in
+        lock.lock()
+        forwarded.append(pid)
+        alive = false
+        lock.unlock()
+    }
+    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(40)) {
+        mid.requestTerminate()
+    }
+    let midStart = Date()
+    mid.wait(for: 9002, grace: 1.0) { _ in
+        lock.lock(); defer { lock.unlock() }
+        return alive
+    }
+    #expect(forwarded == [9002])
+    #expect(Date().timeIntervalSince(midStart) < 0.5)
+
+    // A hung mirror stops waiting after its grace timeout
+    let hung = MirrorWaitSession(installSignalHandler: false) { _ in }
+    hung.requestTerminate()
+    let hungStart = Date()
+    hung.wait(for: 9003, grace: 0.15) { _ in true }
+    #expect(Date().timeIntervalSince(hungStart) >= 0.12)
+    #expect(Date().timeIntervalSince(hungStart) < 0.6)
+}

@@ -80,6 +80,17 @@ func launch(_ binary: String, _ arguments: [String]) throws -> pid_t {
     return try result.get()
 }
 
+/// Installs a SIGTERM listener for `--wait` commands before `launch()` so a
+/// promotion arriving mid-launch quits Twin Mirror cleanly instead of leaving
+/// an orphan window.
+func makeWaitSession(_ wait: Bool) -> MirrorWaitSession {
+    MirrorWaitSession(installSignalHandler: wait) { pid in
+        if NSRunningApplication(processIdentifier: pid)?.terminate() != true {
+            kill(pid, SIGTERM)
+        }
+    }
+}
+
 func devices(_ args: [String]) {
     var udid: String?, serial: String?
     var wait = false
@@ -93,6 +104,7 @@ func devices(_ args: [String]) {
         default: passthrough.append(arg)
         }
     }
+    let session = makeWaitSession(wait)
     guard let serial else { fail("devices needs --serial, the Android phone's adb serial") }
     let phones: [Device]
     do { phones = try Devices.list().filter(\.wired) } catch { fail("\(error)") }
@@ -100,6 +112,7 @@ func devices(_ args: [String]) {
         fail("no iPhone on USB; plug one in and tap Trust on it")
     }
     guard let binary = twinBinary() else { fail("Twin Mirror not found; reinstall Twin") }
+    if session.isTerminated { return }
     try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
     var arguments = ["--serial", serial, "--udid", iphone.udid, "--name", iphone.name, "--product", iphone.productType,
                      "--log", stateDir.appendingPathComponent("devices.log").path] + passthrough
@@ -107,7 +120,7 @@ func devices(_ args: [String]) {
     let pid: pid_t
     do { pid = try launch(binary, arguments) } catch { fail("cannot start Twin: \(error.localizedDescription)") }
     print("Showing \(serial) and \(iphone.name)")
-    if wait { while kill(pid, 0) == 0 { usleep(250_000) } }
+    if wait { session.wait(for: pid) }
 }
 
 /// The Android phone `serial` alone in Twin Mirror, through its scrcpy client
@@ -123,15 +136,17 @@ func android(_ args: [String]) {
         default: passthrough.append(arg)
         }
     }
+    let session = makeWaitSession(wait)
     guard let serial else { fail("android needs --serial, the phone's adb serial") }
     guard let binary = twinBinary() else { fail("Twin Mirror not found; reinstall Twin") }
+    if session.isTerminated { return }
     try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
     var arguments = ["--serial", serial, "--log", stateDir.appendingPathComponent("android.log").path] + passthrough
     if wait { arguments += ["--parent", "\(getpid())"] }
     let pid: pid_t
     do { pid = try launch(binary, arguments) } catch { fail("cannot start Twin: \(error.localizedDescription)") }
     print("Showing \(serial)")
-    if wait { while kill(pid, 0) == 0 { usleep(250_000) } }
+    if wait { session.wait(for: pid) }
 }
 
 func status(json: Bool) {
@@ -165,18 +180,24 @@ func mirror(_ args: [String]) {
         default: passthrough.append(arg)
         }
     }
+    let session = makeWaitSession(wait)
     let devices: [Device]
     do { devices = try Devices.list().filter(\.wired) } catch { fail("\(error)") }
     guard let device = udid.map({ u in devices.first { $0.udid == u } }) ?? devices.first else {
         fail(udid.map { "no iPhone with UDID \($0) on USB" } ?? "no iPhone on USB; plug one in and tap Trust on it")
     }
     if let pid = mirrorPID(device.udid) {
+        if session.isTerminated {
+            if wait { session.wait(for: pid) }
+            return
+        }
         NSRunningApplication(processIdentifier: pid)?.activate()
         print("Already mirroring \(device.name)")
-        if wait { while kill(pid, 0) == 0 { usleep(250_000) } }
+        if wait { session.wait(for: pid) }
         return
     }
     guard let binary = twinBinary() else { fail("Twin Mirror not found; reinstall Twin") }
+    if session.isTerminated { return }
     try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
     let log = stateDir.appendingPathComponent("mirror-\(device.udid).log")
     var arguments = ["--name", device.name, "--udid", device.udid, "--product", device.productType,
@@ -187,7 +208,7 @@ func mirror(_ args: [String]) {
     try? "\(pid)\n".write(to: pidFile(device.udid), atomically: true, encoding: .utf8)
     if wait {
         print("Mirroring \(device.name)")
-        while kill(pid, 0) == 0 { usleep(250_000) }
+        session.wait(for: pid)
         return
     }
     print("Mirroring \(device.name)")
@@ -299,7 +320,7 @@ case "android": android(Array(args.dropFirst()))
 case "pane": pane(Array(args.dropFirst()))
 case "ui": uiTree(Array(args.dropFirst()))
 case "iphone-probe": iphoneProbe(Array(args.dropFirst()))
-case "--version", "-V": print("dmb 1.3.2")
+case "--version", "-V": print("dmb 1.3.3")
 case nil, "-h", "--help", "help": print(usage)
 default: fail("unknown command \(args[0])\n\n\(usage)")
 }

@@ -939,45 +939,63 @@ impl App {
         }
     }
 
-    /// Auto-start mirroring for newly connected physical phones (never
-    /// emulators) when the setting is on and scrcpy is available.
+    /// Auto-start mirroring for newly connected physical phones (Android and
+    /// iPhone, never emulators) when the setting is on. With Side by side on,
+    /// connecting the second phone while the first is mirroring (or both at
+    /// once) opens one combined Side by side window.
     fn maybe_auto_mirror(&mut self, ctx: &Context) {
         if !self.settings.auto_mirror {
             self.auto_mirrored.clear();
             return;
         }
 
-        let (snapshot, mirroring) = {
-            let state = self.shared.lock().unwrap();
+        let (snapshot, mirroring, pair_active) = {
+            let mut state = self.shared.lock().unwrap();
+            // Drop mirrors whose window just closed so a newly plugged-in phone
+            // never promotes a stale, already-closed mirror back into Side by side
+            state.reap_finished_mirrors();
             let mut mirroring = state.mirrors.keys().cloned().collect::<HashSet<String>>();
             mirroring.extend(state.starting_mirrors.iter().cloned());
             // A phone in an open pair is already shown
-            mirroring.extend(state.pair_keys());
-            (state.snapshot.clone(), mirroring)
+            let pair_keys = state.pair_keys();
+            let pair_active = !pair_keys.is_empty();
+            mirroring.extend(pair_keys);
+            (state.snapshot.clone(), mirroring, pair_active)
         };
         let Some(snapshot) = snapshot else { return };
-        if !snapshot.mirror.available {
-            return;
-        }
 
-        // Forget devices that have disconnected so a later reconnect re-mirrors.
-        let present = ready_device_mirror_keys(&snapshot.devices);
-        self.auto_mirrored
-            .retain(|serial| present.contains(serial.as_str()));
-
-        for device in &snapshot.devices {
-            if device.ready
-                && !device.is_emulator
-                && !mirroring.contains(&device.mirror_key)
-                && self.auto_mirrored.insert(device.mirror_key.clone())
-            {
-                backend::start_mirror(
+        let actions = plan_auto_mirrors(
+            &snapshot,
+            self.settings.side_by_side,
+            &mirroring,
+            pair_active,
+            &mut self.auto_mirrored,
+        );
+        for action in actions {
+            match action {
+                AutoMirrorAction::Pair { android, iphone } => backend::start_pair(
                     self.shared.clone(),
                     ctx.clone(),
-                    device.clone(),
+                    android,
+                    iphone,
+                    self.settings.pair_options(),
+                ),
+                AutoMirrorAction::Android(device) => backend::start_mirror(
+                    self.shared.clone(),
+                    ctx.clone(),
+                    device,
                     self.settings.scrcpy_options(),
                     self.settings.pair_options(),
-                );
+                ),
+                AutoMirrorAction::Iphone(iphone) => backend::start_iphone_mirror(
+                    self.shared.clone(),
+                    ctx.clone(),
+                    iphone,
+                    self.settings.window_height,
+                    &self.settings.iphone_title,
+                    self.settings.touch_pointer,
+                    self.settings.always_on_top,
+                ),
             }
         }
     }
@@ -1156,6 +1174,116 @@ fn popover_sized(inner: Option<Rect>) -> bool {
         (inner.width() - theme::WINDOW_WIDTH).abs() < 1.0
             && (inner.height() - theme::WINDOW_FULL_HEIGHT).abs() < 1.0
     })
+}
+
+/// The first ready physical Android phone and the first iPhone shown as one
+/// Side by side unit.
+fn side_by_side_pair(
+    snapshot: &backend::Snapshot,
+    side_by_side: bool,
+) -> Option<(&backend::DeviceInfo, &twin_core::dmb::Iphone)> {
+    side_by_side
+        .then(|| {
+            let android = snapshot
+                .devices
+                .iter()
+                .find(|device| device.ready && !device.is_emulator)?;
+            Some((android, snapshot.iphones.first()?))
+        })
+        .flatten()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AutoMirrorAction {
+    Pair {
+        android: backend::DeviceInfo,
+        iphone: twin_core::dmb::Iphone,
+    },
+    Android(backend::DeviceInfo),
+    Iphone(twin_core::dmb::Iphone),
+}
+
+/// Decides which mirrors to auto-start for newly connected Android phones and
+/// iPhones, forgetting disconnected phones so a later reconnect re-mirrors.
+fn plan_auto_mirrors(
+    snapshot: &backend::Snapshot,
+    side_by_side: bool,
+    mirroring: &HashSet<String>,
+    pair_active: bool,
+    auto_mirrored: &mut HashSet<String>,
+) -> Vec<AutoMirrorAction> {
+    let mut present = ready_device_mirror_keys(&snapshot.devices)
+        .into_iter()
+        .map(str::to_string)
+        .collect::<HashSet<_>>();
+    present.extend(snapshot.iphones.iter().map(backend::iphone_mirror_key));
+    auto_mirrored.retain(|key| present.contains(key));
+    // Remember phones already mirroring when Mirror when connected is enabled,
+    // so manually closing them later does not immediately reopen them
+    for key in mirroring {
+        if present.contains(key) {
+            auto_mirrored.insert(key.clone());
+        }
+    }
+
+    let mut actions = Vec::new();
+    let mut paired_keys: Option<(String, String)> = None;
+
+    if let Some((android, iphone)) = side_by_side_pair(snapshot, side_by_side)
+        && !pair_active
+        && snapshot.mirror.available
+    {
+        let android_key = &android.mirror_key;
+        let iphone_key = backend::iphone_mirror_key(iphone);
+        let android_mirroring = mirroring.contains(android_key);
+        let iphone_mirroring = mirroring.contains(&iphone_key);
+        let android_new = !android_mirroring && !auto_mirrored.contains(android_key);
+        let iphone_new = !iphone_mirroring && !auto_mirrored.contains(&iphone_key);
+
+        let both_active = (android_mirroring || android_new) && (iphone_mirroring || iphone_new);
+        if both_active && (android_new || iphone_new) {
+            auto_mirrored.insert(android_key.clone());
+            auto_mirrored.insert(iphone_key.clone());
+            paired_keys = Some((android_key.clone(), iphone_key));
+            actions.push(AutoMirrorAction::Pair {
+                android: android.clone(),
+                iphone: iphone.clone(),
+            });
+        }
+    }
+
+    if snapshot.mirror.available {
+        for device in &snapshot.devices {
+            if !device.ready
+                || device.is_emulator
+                || paired_keys
+                    .as_ref()
+                    .is_some_and(|(android, _)| android == &device.mirror_key)
+                || mirroring.contains(&device.mirror_key)
+            {
+                continue;
+            }
+            if auto_mirrored.insert(device.mirror_key.clone()) {
+                actions.push(AutoMirrorAction::Android(device.clone()));
+            }
+        }
+    }
+
+    for iphone in &snapshot.iphones {
+        let key = backend::iphone_mirror_key(iphone);
+        if paired_keys
+            .as_ref()
+            .is_some_and(|(_, paired_iphone)| paired_iphone == &key)
+            || mirroring.contains(&key)
+        {
+            continue;
+        }
+        if auto_mirrored.insert(key) {
+            actions.push(AutoMirrorAction::Iphone(iphone.clone()));
+        }
+    }
+
+    actions
 }
 
 fn ready_device_mirror_keys(devices: &[backend::DeviceInfo]) -> HashSet<&str> {
@@ -1656,6 +1784,48 @@ fn mirror_look(mirroring: bool, ready: bool) -> kit::ButtonLook {
         kit::ButtonLook::Normal
     } else {
         kit::ButtonLook::Disabled
+    }
+}
+
+/// What clicking the Side by side header does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PairHeaderAction {
+    StartPair,
+    StopPair,
+}
+
+/// What clicking a phone's Play/Stop button inside the Side by side card does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PairPhoneAction {
+    StartSolo,
+    StopSolo,
+    PromoteToPair,
+    TogglePairPane { show: bool },
+}
+
+fn pair_header_action(pair_active: bool) -> PairHeaderAction {
+    if pair_active {
+        PairHeaderAction::StopPair
+    } else {
+        PairHeaderAction::StartPair
+    }
+}
+
+fn pair_phone_action(
+    paired: bool,
+    mirroring: bool,
+    other_mirroring: bool,
+    pair_active: bool,
+    can_pair: bool,
+) -> PairPhoneAction {
+    if paired {
+        PairPhoneAction::TogglePairPane { show: !mirroring }
+    } else if mirroring {
+        PairPhoneAction::StopSolo
+    } else if !pair_active && other_mirroring && can_pair {
+        PairPhoneAction::PromoteToPair
+    } else {
+        PairPhoneAction::StartSolo
     }
 }
 
@@ -2932,13 +3102,21 @@ impl App {
 
     fn devices_list(&mut self, ui: &mut Ui, ctx: &Context, fade: &dyn Fn(egui::Pos2) -> Color32) {
         let (snapshot, (mirrors, pair_keys), starting_avds, deleting_avds, stopping) = {
-            let state = self.shared.lock().unwrap();
+            let mut state = self.shared.lock().unwrap();
+            // Clear windows closed outside the popover before the next 5 s poll
+            state.reap_finished_mirrors();
             let mut mirrors = state.mirrors.keys().cloned().collect::<Vec<_>>();
             mirrors.extend(state.starting_mirrors.iter().cloned());
             let pair_keys = state.pair_keys();
             // A phone hidden from the pair is not mirroring; one opening is
             mirrors.extend(state.pair.iter().flat_map(|pair| pair.shown_keys()));
-            mirrors.extend(state.starting_pair.iter().flatten().cloned());
+            mirrors.extend(
+                state
+                    .starting_pair
+                    .iter()
+                    .flat_map(|pair| pair.keys.iter())
+                    .cloned(),
+            );
             (
                 state.snapshot.clone(),
                 (mirrors, pair_keys),
@@ -2978,16 +3156,7 @@ impl App {
         chrome_scroll(ui, "devices-scroll", fade, false, |ui| {
             // Side by side: the first ready Android phone and the first
             // iPhone open together, so they show as one unit with one button
-            let pair = settings
-                .side_by_side
-                .then(|| {
-                    let android = snapshot
-                        .devices
-                        .iter()
-                        .find(|device| device.ready && !device.is_emulator)?;
-                    Some((android, snapshot.iphones.first()?))
-                })
-                .flatten();
+            let pair = side_by_side_pair(&snapshot, settings.side_by_side);
             let paired_android = pair.map(|(android, _)| android.mirror_key.as_str());
             let androids: Vec<_> = snapshot
                 .devices
@@ -3012,10 +3181,10 @@ impl App {
                     let iphone_paired = pair_keys.contains(&iphone_key);
                     let android_mirroring = mirrors.contains(&android.mirror_key);
                     let iphone_mirroring = mirrors.contains(&iphone_key);
-                    // An open pair shows as one to stop, whichever phones
-                    // now sort first
-                    let any = android_mirroring || iphone_mirroring || !pair_keys.is_empty();
-                    let both = if any {
+                    // Side by side is active only when a real pair window is open
+                    // or opening, never when phones are mirroring in solo windows
+                    let pair_active = !pair_keys.is_empty();
+                    let both = if pair_active {
                         kit::ButtonLook::Active
                     } else if scrcpy_ok {
                         kit::ButtonLook::Normal
@@ -3024,13 +3193,13 @@ impl App {
                     };
                     let clicked = pair_header(
                         ui,
-                        if any {
+                        if pair_active {
                             theme::green()
                         } else {
                             theme::heading()
                         },
                         both,
-                        if any {
+                        if pair_active {
                             "Stop both"
                         } else {
                             "Mirror both side by side"
@@ -3038,58 +3207,88 @@ impl App {
                     );
                     // Any open pair closes, even one whose phones now sort differently
                     if clicked {
-                        if !pair_keys.is_empty() {
-                            backend::stop_pair(shared);
-                        } else if any {
-                            if android_mirroring {
-                                backend::stop_mirror(shared, &android.mirror_key);
-                            }
-                            if iphone_mirroring {
-                                backend::stop_mirror(shared, &iphone_key);
-                            }
-                        } else {
-                            backend::start_pair(
+                        match pair_header_action(pair_active) {
+                            PairHeaderAction::StopPair => backend::stop_pair(shared),
+                            PairHeaderAction::StartPair => backend::start_pair(
                                 shared.clone(),
                                 ctx.clone(),
                                 android.clone(),
                                 iphone.clone(),
                                 settings.pair_options(),
-                            );
+                            ),
                         }
                     }
                     kit::row_divider(ui);
                     phones_block(ui, |ui| {
                         // In an open pair, a phone's button hides or shows
-                        // its side of the window
+                        // its side of the window; when only the other phone is
+                        // mirroring solo, Play promotes both into Side by side
+                        let android_action = pair_phone_action(
+                            android_paired,
+                            android_mirroring,
+                            iphone_mirroring,
+                            pair_active,
+                            scrcpy_ok,
+                        );
                         if android_phone_row(
                             ui,
                             android,
                             android_mirroring,
                             scrcpy_ok,
-                            android_paired,
+                            android_paired || android_action == PairPhoneAction::PromoteToPair,
                         ) {
-                            if android_paired {
-                                backend::set_pair_pane(shared, ctx, 0, !android_mirroring);
-                            } else if android_mirroring {
-                                backend::stop_mirror(shared, &android.mirror_key);
-                            } else {
-                                backend::start_mirror(
+                            match android_action {
+                                PairPhoneAction::TogglePairPane { show } => {
+                                    backend::set_pair_pane(shared, ctx, 0, show);
+                                }
+                                PairPhoneAction::StopSolo => {
+                                    backend::stop_mirror(shared, &android.mirror_key);
+                                }
+                                PairPhoneAction::PromoteToPair => backend::start_pair(
+                                    shared.clone(),
+                                    ctx.clone(),
+                                    android.clone(),
+                                    iphone.clone(),
+                                    settings.pair_options(),
+                                ),
+                                PairPhoneAction::StartSolo => backend::start_mirror(
                                     shared.clone(),
                                     ctx.clone(),
                                     android.clone(),
                                     settings.scrcpy_options(),
                                     settings.pair_options(),
-                                );
+                                ),
                             }
                         }
                         ui.add_space(16.0);
-                        if iphone_phone_row(ui, iphone, iphone_mirroring, iphone_paired) {
-                            if iphone_paired {
-                                backend::set_pair_pane(shared, ctx, 1, !iphone_mirroring);
-                            } else if iphone_mirroring {
-                                backend::stop_mirror(shared, &iphone_key);
-                            } else {
-                                backend::start_iphone_mirror(
+                        let iphone_action = pair_phone_action(
+                            iphone_paired,
+                            iphone_mirroring,
+                            android_mirroring,
+                            pair_active,
+                            scrcpy_ok,
+                        );
+                        if iphone_phone_row(
+                            ui,
+                            iphone,
+                            iphone_mirroring,
+                            iphone_paired || iphone_action == PairPhoneAction::PromoteToPair,
+                        ) {
+                            match iphone_action {
+                                PairPhoneAction::TogglePairPane { show } => {
+                                    backend::set_pair_pane(shared, ctx, 1, show);
+                                }
+                                PairPhoneAction::StopSolo => {
+                                    backend::stop_mirror(shared, &iphone_key);
+                                }
+                                PairPhoneAction::PromoteToPair => backend::start_pair(
+                                    shared.clone(),
+                                    ctx.clone(),
+                                    android.clone(),
+                                    iphone.clone(),
+                                    settings.pair_options(),
+                                ),
+                                PairPhoneAction::StartSolo => backend::start_iphone_mirror(
                                     shared.clone(),
                                     ctx.clone(),
                                     iphone.clone(),
@@ -3097,7 +3296,7 @@ impl App {
                                     &settings.iphone_title,
                                     settings.touch_pointer,
                                     settings.always_on_top,
-                                );
+                                ),
                             }
                         }
                     });
@@ -4092,6 +4291,45 @@ mod tests {
     const MARGIN: f64 = 8.0;
 
     #[test]
+    fn side_by_side_header_is_active_only_for_an_open_pair() {
+        assert_eq!(pair_header_action(false), PairHeaderAction::StartPair);
+        assert_eq!(pair_header_action(true), PairHeaderAction::StopPair);
+    }
+
+    #[test]
+    fn side_by_side_row_promotes_solo_mirror_into_pair_window() {
+        use PairPhoneAction::*;
+        // Solo Android already open, user taps Play on iPhone -> promote into one pair window
+        assert_eq!(
+            pair_phone_action(false, false, true, false, true),
+            PromoteToPair
+        );
+        // Solo Android open, user taps Stop on Android -> stops solo mirror
+        assert_eq!(pair_phone_action(false, true, false, false, true), StopSolo);
+        // Neither phone mirroring, user taps Play on one -> opens solo mirror
+        assert_eq!(
+            pair_phone_action(false, false, false, false, true),
+            StartSolo
+        );
+        // Without scrcpy/Twin Mirror available, iPhone Play stays solo
+        assert_eq!(
+            pair_phone_action(false, false, true, false, false),
+            StartSolo
+        );
+        // If another pair is already open, tapping an unpaired phone stays solo
+        assert_eq!(pair_phone_action(false, false, true, true, true), StartSolo);
+        // Inside an open pair, each phone hides or shows its own slot
+        assert_eq!(
+            pair_phone_action(true, true, true, true, true),
+            TogglePairPane { show: false }
+        );
+        assert_eq!(
+            pair_phone_action(true, false, true, true, true),
+            TogglePairPane { show: true }
+        );
+    }
+
+    #[test]
     fn escape_leaves_a_field_then_closes_the_dialog_then_hides() {
         use EscapeAction::*;
         // A field focused at the end of the last frame only loses focus
@@ -4467,6 +4705,229 @@ mod tests {
         let x = clamp_window_x_to_displays(2010.0, 2200.0, 24.0, WIDTH, MARGIN, Some(1512.0), &[]);
 
         assert_eq!(x, 2010.0);
+    }
+
+    #[test]
+    fn auto_mirror_works_symmetrically_for_android_and_iphone() {
+        let android = device_info("pixel-1", true);
+        let iphone = iphone_info("00008150-AIR");
+        let iphone_key = backend::iphone_mirror_key(&iphone);
+
+        // Solo Android connects -> starts Android solo
+        let mut seen = HashSet::new();
+        let actions = plan_auto_mirrors(
+            &snapshot_with(vec![android.clone()], vec![]),
+            true,
+            &HashSet::new(),
+            false,
+            &mut seen,
+        );
+        assert_eq!(actions, vec![AutoMirrorAction::Android(android.clone())]);
+
+        // Solo iPhone connects -> starts iPhone solo
+        let mut seen = HashSet::new();
+        let actions = plan_auto_mirrors(
+            &snapshot_with(vec![], vec![iphone.clone()]),
+            true,
+            &HashSet::new(),
+            false,
+            &mut seen,
+        );
+        assert_eq!(actions, vec![AutoMirrorAction::Iphone(iphone.clone())]);
+
+        // Both connect at once with Side by side on -> one combined pair
+        let mut seen = HashSet::new();
+        let actions = plan_auto_mirrors(
+            &snapshot_with(vec![android.clone()], vec![iphone.clone()]),
+            true,
+            &HashSet::new(),
+            false,
+            &mut seen,
+        );
+        assert_eq!(
+            actions,
+            vec![AutoMirrorAction::Pair {
+                android: android.clone(),
+                iphone: iphone.clone(),
+            }]
+        );
+
+        // Side by side off -> both start as independent solo mirrors
+        let mut seen = HashSet::new();
+        let actions = plan_auto_mirrors(
+            &snapshot_with(vec![android.clone()], vec![iphone.clone()]),
+            false,
+            &HashSet::new(),
+            false,
+            &mut seen,
+        );
+        assert_eq!(
+            actions,
+            vec![
+                AutoMirrorAction::Android(android.clone()),
+                AutoMirrorAction::Iphone(iphone.clone()),
+            ]
+        );
+
+        // Android already mirroring solo, iPhone plugs in -> promotes to Side by side
+        let mut seen = HashSet::from([android.mirror_key.clone()]);
+        let mirroring = HashSet::from([android.mirror_key.clone()]);
+        let actions = plan_auto_mirrors(
+            &snapshot_with(vec![android.clone()], vec![iphone.clone()]),
+            true,
+            &mirroring,
+            false,
+            &mut seen,
+        );
+        assert_eq!(
+            actions,
+            vec![AutoMirrorAction::Pair {
+                android: android.clone(),
+                iphone: iphone.clone(),
+            }]
+        );
+
+        // iPhone already mirroring solo, Android plugs in -> promotes to Side by side
+        let mut seen = HashSet::from([iphone_key.clone()]);
+        let mirroring = HashSet::from([iphone_key.clone()]);
+        let actions = plan_auto_mirrors(
+            &snapshot_with(vec![android.clone()], vec![iphone.clone()]),
+            true,
+            &mirroring,
+            false,
+            &mut seen,
+        );
+        assert_eq!(
+            actions,
+            vec![AutoMirrorAction::Pair {
+                android: android.clone(),
+                iphone: iphone.clone(),
+            }]
+        );
+
+        // First phone was manually closed (seen, not mirroring); second connects -> solo only
+        let mut seen = HashSet::from([android.mirror_key.clone()]);
+        let actions = plan_auto_mirrors(
+            &snapshot_with(vec![android.clone()], vec![iphone.clone()]),
+            true,
+            &HashSet::new(),
+            false,
+            &mut seen,
+        );
+        assert_eq!(actions, vec![AutoMirrorAction::Iphone(iphone.clone())]);
+
+        let mut seen = HashSet::from([iphone_key.clone()]);
+        let actions = plan_auto_mirrors(
+            &snapshot_with(vec![android.clone()], vec![iphone.clone()]),
+            true,
+            &HashSet::new(),
+            false,
+            &mut seen,
+        );
+        assert_eq!(actions, vec![AutoMirrorAction::Android(android.clone())]);
+
+        // Disconnecting forgets the phone so reconnecting promotes into Side by side again
+        let mut seen = HashSet::from([android.mirror_key.clone(), iphone_key.clone()]);
+        let mirroring = HashSet::from([android.mirror_key.clone()]);
+        let actions = plan_auto_mirrors(
+            &snapshot_with(vec![android.clone()], vec![]),
+            true,
+            &mirroring,
+            false,
+            &mut seen,
+        );
+        assert!(actions.is_empty());
+        assert!(!seen.contains(&iphone_key));
+        let actions = plan_auto_mirrors(
+            &snapshot_with(vec![android.clone()], vec![iphone.clone()]),
+            true,
+            &mirroring,
+            false,
+            &mut seen,
+        );
+        assert_eq!(
+            actions,
+            vec![AutoMirrorAction::Pair {
+                android: android.clone(),
+                iphone: iphone.clone()
+            }]
+        );
+
+        // Already mirroring before auto-mirror was enabled: closing it later does not reopen it
+        let mut seen = HashSet::new();
+        let mirroring = HashSet::from([android.mirror_key.clone()]);
+        assert!(
+            plan_auto_mirrors(
+                &snapshot_with(vec![android.clone()], vec![]),
+                true,
+                &mirroring,
+                false,
+                &mut seen,
+            )
+            .is_empty()
+        );
+        assert!(
+            plan_auto_mirrors(
+                &snapshot_with(vec![android.clone()], vec![]),
+                true,
+                &HashSet::new(),
+                false,
+                &mut seen,
+            )
+            .is_empty()
+        );
+
+        // When a pair is already open, an additional phone connects solo without replacing the pair
+        let extra_android = device_info("pixel-2", true);
+        let mut seen = HashSet::from([android.mirror_key.clone(), iphone_key.clone()]);
+        let mirroring = HashSet::from([android.mirror_key.clone(), iphone_key.clone()]);
+        let actions = plan_auto_mirrors(
+            &snapshot_with(
+                vec![android.clone(), extra_android.clone()],
+                vec![iphone.clone()],
+            ),
+            true,
+            &mirroring,
+            true,
+            &mut seen,
+        );
+        assert_eq!(actions, vec![AutoMirrorAction::Android(extra_android)]);
+
+        // Without scrcpy/Twin Mirror available, only iPhone auto-mirrors solo
+        let mut snap = snapshot_with(vec![android], vec![iphone.clone()]);
+        snap.mirror.available = false;
+        let mut seen = HashSet::new();
+        let actions = plan_auto_mirrors(&snap, true, &HashSet::new(), false, &mut seen);
+        assert_eq!(actions, vec![AutoMirrorAction::Iphone(iphone)]);
+    }
+
+    fn iphone_info(udid: &str) -> twin_core::dmb::Iphone {
+        twin_core::dmb::Iphone {
+            udid: udid.to_string(),
+            name: "iPhone Air".to_string(),
+            model: "iPhone Air".to_string(),
+            os_version: "27.0".to_string(),
+        }
+    }
+
+    fn snapshot_with(
+        devices: Vec<backend::DeviceInfo>,
+        iphones: Vec<twin_core::dmb::Iphone>,
+    ) -> backend::Snapshot {
+        let tool = backend::ToolInfo {
+            available: true,
+            detail: String::new(),
+            warnings: vec![],
+        };
+        backend::Snapshot {
+            emulator: tool.clone(),
+            mirror: tool.clone(),
+            xcode: tool,
+            devices,
+            avds: vec![],
+            iphones,
+            simulators: vec![],
+        }
     }
 
     fn device_info(mirror_key: &str, ready: bool) -> backend::DeviceInfo {
