@@ -3104,7 +3104,9 @@ impl App {
 
     fn devices_list(&mut self, ui: &mut Ui, ctx: &Context, fade: &dyn Fn(egui::Pos2) -> Color32) {
         let (snapshot, (mirrors, pair_keys), starting_avds, deleting_avds, stopping) = {
-            let state = self.shared.lock().unwrap();
+            let mut state = self.shared.lock().unwrap();
+            // Clear windows closed outside the popover before the next 5 s poll
+            state.reap_finished_mirrors();
             let mut mirrors = state.mirrors.keys().cloned().collect::<Vec<_>>();
             mirrors.extend(state.starting_mirrors.iter().cloned());
             let pair_keys = state.pair_keys();

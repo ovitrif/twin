@@ -26,6 +26,9 @@ use crate::mock;
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(120);
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 static ADB_WORK_LOCK: Mutex<()> = Mutex::new(());
+/// Serializes solo mirror and Side by side launches so a solo start cancelled
+/// by promotion finishes closing cleanly before `spawn_pair` connects.
+static MIRROR_SPAWN_LOCK: Mutex<()> = Mutex::new(());
 
 pub use twin_core::pairing_flow::PairingProgress;
 
@@ -1051,6 +1054,17 @@ pub fn start_mirror(
     }
 
     thread::spawn(move || {
+        let _spawn = MIRROR_SPAWN_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !shared
+            .lock()
+            .unwrap()
+            .starting_mirrors
+            .contains(&mirror_key)
+        {
+            return;
+        }
         // Twin Mirror's own scrcpy client when Twin.app is installed; a
         // scrcpy on PATH otherwise (a dev build)
         let result = match Dmb::resolve() {
@@ -1093,8 +1107,8 @@ fn begin_mirror_start(
     started
 }
 
-/// Tracks a mirror spawned off the UI thread, or ends it when its start was
-/// cancelled meanwhile
+/// Tracks a mirror spawned off the UI thread, or ends it cleanly when its
+/// start was cancelled meanwhile (e.g. promoted into Side by side).
 fn finish_mirror_start(
     shared: &Arc<Mutex<Shared>>,
     ctx: &Context,
@@ -1102,11 +1116,12 @@ fn finish_mirror_start(
     name: &str,
     result: anyhow::Result<(Child, Vec<String>)>,
 ) {
+    let mut cancelled_child = None;
     let mut state = shared.lock().unwrap();
     let start_still_wanted = state.starting_mirrors.remove(&mirror_key);
     match result {
         Ok((child, _)) if !start_still_wanted => {
-            end_child(child);
+            cancelled_child = Some(child);
             state.log(format!("Cancelled mirror start for {name}"));
         }
         Ok((child, _)) if state.mirrors.contains_key(&mirror_key) => {
@@ -1133,6 +1148,12 @@ fn finish_mirror_start(
         Err(_) => {}
     }
     drop(state);
+    // Wait for a cancelled solo mirror to release its phone stream cleanly
+    // before dropping MIRROR_SPAWN_LOCK, so a waiting Side by side launch
+    // never races it.
+    if let Some(child) = cancelled_child {
+        stop_children_gracefully(vec![child]);
+    }
     ctx.request_repaint();
 }
 
@@ -1157,6 +1178,17 @@ pub fn start_iphone_mirror(
     let title = title.to_string();
     // Starting Twin Mirror runs dmb, off the UI thread
     thread::spawn(move || {
+        let _spawn = MIRROR_SPAWN_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !shared
+            .lock()
+            .unwrap()
+            .starting_mirrors
+            .contains(&mirror_key)
+        {
+            return;
+        }
         let result = Dmb::resolve()
             .and_then(|dmb| dmb.spawn_mirror(&iphone.udid, height, &title, touch_pointer, on_top))
             .map(|child| (child, Vec::new()));
@@ -1208,6 +1240,9 @@ pub fn start_pair(
     ctx.request_repaint();
 
     thread::spawn(move || {
+        let _spawn = MIRROR_SPAWN_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         stop_children_gracefully(replaced);
         // Stop both (or a stop + restart) while replaced solo windows closed cancels this start
         if !pair_start_still_wanted(&shared.lock().unwrap(), start_id) {
@@ -2170,7 +2205,10 @@ mod tests {
     fn stop_children_gracefully_terminates_on_sigterm_and_kills_on_timeout() {
         // Ready-synced child that handles SIGTERM exits cleanly right away
         let mut graceful = Command::new("sh")
-            .args(["-c", "trap 'exit 0' TERM; echo ready; sleep 30 & wait $!"])
+            .args([
+                "-c",
+                "trap 'kill $pid 2>/dev/null; exit 0' TERM; echo ready; sleep 30 & pid=$!; wait $pid",
+            ])
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
@@ -2182,6 +2220,47 @@ mod tests {
         let started = Instant::now();
         stop_children_gracefully_with_timeout(vec![graceful], Duration::from_secs(2));
         assert!(started.elapsed() < Duration::from_secs(1));
+
+        // Cancelling an in-flight solo start (removed from starting_mirrors by
+        // begin_pair_start) gracefully terminates it via SIGTERM without tracking it
+        let mut promoted = Command::new("sh")
+            .args([
+                "-c",
+                "trap 'kill $pid 2>/dev/null; exit 0' TERM; echo ready; sleep 30 & pid=$!; wait $pid",
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        line.clear();
+        BufReader::new(promoted.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line.trim(), "ready");
+        let promoted_pid = promoted.id();
+        let shared = Arc::new(Mutex::new(Shared {
+            starting_mirrors: HashSet::from(["pixel".to_string()]),
+            ..Shared::default()
+        }));
+        let _ = begin_pair_start(
+            &mut shared.lock().unwrap(),
+            ["pixel".to_string(), "ios:iphone".to_string()],
+        )
+        .expect("pair should start");
+        finish_mirror_start(
+            &shared,
+            &Context::default(),
+            "pixel".to_string(),
+            "Pixel",
+            Ok((promoted, Vec::new())),
+        );
+        assert!(!shared.lock().unwrap().mirrors.contains_key("pixel"));
+        let promoted_alive = Command::new("/bin/kill")
+            .args(["-0", &promoted_pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        assert!(!promoted_alive);
 
         // Child ignoring SIGTERM hits the timeout and falls back to SIGKILL
         let mut stubborn = Command::new("sh")
