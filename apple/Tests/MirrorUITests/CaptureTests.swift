@@ -198,13 +198,14 @@ final class CaptureTests: XCTestCase {
         let capturer = Capturer()
         let bar = CaptureBar(window: window, capturer: capturer)
         bar.panes = { [(.android, NSRect(x: 0, y: 0, width: 420, height: 900), "Pixel 10 Pro")] }
-        bar.refresh()
+        bar.layoutForTesting()
 
-        let rightInset = bar.barFrame.width - bar.more.frame.maxX
-        XCTAssertEqual(bar.shot.frame.minX, rightInset, "Shot should align flush to the left inset when no target picker is shown")
-        XCTAssertEqual(bar.record.frame.minX, bar.shot.frame.maxX + 4, "Record should sit right beside Shot")
-        XCTAssertGreaterThan(bar.captures.frame.minX - bar.record.frame.maxX, 16, "Flexible space should separate Record and Captures")
-        XCTAssertEqual(bar.more.frame.minX, bar.captures.frame.maxX, "More button should sit beside Captures on the right")
+        let single = bar.buttonFrames
+        let rightInset = bar.barFrame.width - single.more.maxX
+        XCTAssertEqual(single.shot.minX, rightInset, "Shot should align flush to the left inset when no target picker is shown")
+        XCTAssertEqual(single.record.minX, single.shot.maxX + 4, "Record should sit right beside Shot")
+        XCTAssertGreaterThan(single.captures.minX - single.record.maxX, 16, "Flexible space should separate Record and Captures")
+        XCTAssertEqual(single.more.minX, single.captures.maxX, "More button should sit beside Captures on the right")
 
         // With two phones side by side, Shot & Record remain centered between the target picker and Captures
         window.setFrame(NSRect(x: 100, y: 100, width: 840, height: 900), display: false)
@@ -212,8 +213,9 @@ final class CaptureTests: XCTestCase {
             [(.android, NSRect(x: 0, y: 0, width: 414, height: 900), "Pixel 10 Pro"),
              (.iphone, NSRect(x: 426, y: 0, width: 414, height: 900), "iPhone")]
         }
-        bar.refresh()
-        let midCenter = (bar.shot.frame.minX + bar.record.frame.maxX) / 2
+        bar.layoutForTesting()
+        let pair = bar.buttonFrames
+        let midCenter = (pair.shot.minX + pair.record.maxX) / 2
         XCTAssertEqual(midCenter, bar.barFrame.width / 2, accuracy: 2, "Two-phone bar should keep Shot and Record centered")
     }
 }

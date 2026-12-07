@@ -3,8 +3,9 @@ import AVFoundation
 
 // The capture bar: a glass strip under the phones, the same material as the
 // title bar, shown while the pointer is over the window and kept up while
-// recording. Left: the target (both phones, or one). Middle: Shot and
-// Record, or the recording's Pause and Stop. Right: Captures and the
+// recording. Left: the target (both phones, or one), or Shot and Record when
+// only one phone is open and idle. Middle: Shot and Record (when the target
+// picker is shown), or the recording's Pause and Stop. Right: Captures and the
 // capture settings, both native menus. Everything it opens (the menus and
 // the saved thumbnail) drops below it, one at a time, never over a phone.
 // The title bar above the phones is the window styler's and stays as it is.
@@ -40,11 +41,15 @@ final class CaptureBar: NSObject {
     private let track = NSView()
     private let trackPill = CALayer()
     private var lastPillTarget: CaptureTarget?
-    let shot = BarButton(symbol: "camera", title: "Shot", hint: "⌘S", tooltip: "Screenshot ⌘S")
-    let record = BarButton(symbol: nil, title: "Record", hint: "⌘R", tooltip: "Record ⌘R")
+    private let shot = BarButton(symbol: "camera", title: "Shot", hint: "⌘S", tooltip: "Screenshot ⌘S")
+    private let record = BarButton(symbol: nil, title: "Record", hint: "⌘R", tooltip: "Record ⌘R")
     private let recordDot = RecordDot(frame: NSRect(x: 0, y: 0, width: 12, height: 12))
-    let captures = BarButton(symbol: "photo.on.rectangle", title: "Captures", tooltip: "Captures ⇧⌘C")
-    let more = BarButton(symbol: "ellipsis", title: "", tooltip: "Capture settings")
+    private let captures = BarButton(symbol: "photo.on.rectangle", title: "Captures", tooltip: "Captures ⇧⌘C")
+    private let more = BarButton(symbol: "ellipsis", title: "", tooltip: "Capture settings")
+
+    var buttonFrames: (shot: NSRect, record: NSRect, captures: NSRect, more: NSRect) {
+        (shot.frame, record.frame, captures.frame, more.frame)
+    }
     // Recording
     private let liveDot = RecordDot(frame: NSRect(x: 0, y: 0, width: 9, height: 9))
     private let timerLabel = NSTextField(labelWithString: "0:00")
@@ -248,7 +253,7 @@ final class CaptureBar: NSObject {
         return title.split(separator: " ").first.map(String.init) ?? title
     }
 
-    func refresh() {
+    private func refresh() {
         let recording = capturer.isRecording
         if recording != tinted {
             tinted = recording
@@ -296,6 +301,8 @@ final class CaptureBar: NSObject {
         ring.recording(rects: recording ? targetRects(capturer.recordingTarget ?? .both) : [], paused: capturer.isPaused, parent: window)
         layout()
     }
+
+    func layoutForTesting() { refresh() }
 
     private func updateClock() {
         timerLabel.stringValue = clock(capturer.elapsed)
