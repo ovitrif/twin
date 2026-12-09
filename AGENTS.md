@@ -8,6 +8,7 @@
 ## Workflow
 - After every separable unit of work, commit the completed changes directly.
 - Keep commits scoped to the completed unit of work.
+- For every user-facing change, add a one-line entry under `## [Unreleased]` in `CHANGELOG.md` (Keep a Changelog format: `Added`, `Changed`, `Fixed`). Leave existing entries as written unless the change's scope changed.
 - Before committing Rust changes, run:
   - `cargo fmt --all -- --check`
   - `cargo test`
@@ -17,7 +18,7 @@
 
 ## Patch Release Shipping
 When Ovi asks to ship a patch release:
-1. Create a dedicated `ovi/` release branch and pull request containing the complete patch diff, version bump, install documentation, and release notes context.
+1. Create a dedicated `ovi/` release branch and pull request containing the complete patch diff, version bump, `CHANGELOG.md` promotion (moving `## [Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD`), install documentation, and release notes context.
 2. Keep the pull request in review until required local/product validation and CI pass, actionable feedback is fixed, addressed threads are resolved, and the unchanged final head receives two clean fresh-context reviews.
 3. Immediately before merging, record and reverify the exact reviewed pull-request head, passing checks, and resolved feedback. Merge with a merge commit, then verify that the resulting merge commit contains that reviewed head as its pull-request parent. Do not use squash or rebase merge.
 4. Create and push the annotated `vX.Y.Z` tag at the exact merge commit, verify the remote tag resolves to that commit, then wait for the tag-triggered Release workflow. Verify the GitHub release, all expected platform archives, `install.sh`, and `checksums.sha256`, and confirm GitHub associates the stable tag with the merged pull request. Curate the release notes to the established `This release:` bullet format when generated notes do not match it.
