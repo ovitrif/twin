@@ -320,7 +320,7 @@ enum CliCommand {
         #[arg(long, default_value_t = 80)]
         tail: usize,
         /// Case-insensitive filter (supports `|` alternation, e.g. `error|payment`)
-        #[arg(long, name = "match")]
+        #[arg(long = "match", alias = "pattern")]
         pattern: Option<String>,
         /// Explicit session id
         #[arg(long)]
@@ -337,7 +337,7 @@ enum CliCommand {
         #[arg(long = "for", value_enum, default_value_t = agent::WaitFor::Any)]
         wait_for: agent::WaitFor,
         /// Log filter pattern (supports `|` alternation)
-        #[arg(long, name = "match")]
+        #[arg(long = "match", alias = "pattern")]
         pattern: Option<String>,
         /// Seconds to wait before returning timeout
         #[arg(long, default_value_t = 60)]
@@ -2301,5 +2301,41 @@ mod tests {
         assert!(!is_plausible_endpoint("192.168.68.54:notaport"));
         assert!(!is_plausible_endpoint("192.168.68.54:70000"));
         assert!(!is_plausible_endpoint("192.168.68.54:42209 extra"));
+    }
+
+    #[test]
+    fn wait_and_logs_accept_both_match_and_pattern_flags() {
+        let wait_match = Args::try_parse_from(["twin", "wait", "--match", "ERR"]).unwrap();
+        assert!(matches!(
+            wait_match.command,
+            Some(CliCommand::Wait {
+                pattern: Some(ref p),
+                ..
+            }) if p == "ERR"
+        ));
+        let wait_pat = Args::try_parse_from(["twin", "wait", "--pattern", "ERR"]).unwrap();
+        assert!(matches!(
+            wait_pat.command,
+            Some(CliCommand::Wait {
+                pattern: Some(ref p),
+                ..
+            }) if p == "ERR"
+        ));
+        let logs_match = Args::try_parse_from(["twin", "logs", "watch", "--match", "NFC"]).unwrap();
+        assert!(matches!(
+            logs_match.command,
+            Some(CliCommand::Logs {
+                pattern: Some(ref p),
+                ..
+            }) if p == "NFC"
+        ));
+        let logs_pat = Args::try_parse_from(["twin", "logs", "watch", "--pattern", "NFC"]).unwrap();
+        assert!(matches!(
+            logs_pat.command,
+            Some(CliCommand::Logs {
+                pattern: Some(ref p),
+                ..
+            }) if p == "NFC"
+        ));
     }
 }
