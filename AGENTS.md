@@ -8,6 +8,7 @@
 ## Workflow
 - After every separable unit of work, commit the completed changes directly.
 - Keep commits scoped to the completed unit of work.
+- Twin is built in public: push completed commits on `main` to `origin/main` directly without asking first. Releases (`vX.Y.Z` tags and GitHub releases) still wait for Ovi to ask.
 - For every user-facing change, add a one-line entry under `## [Unreleased]` in `CHANGELOG.md` (Keep a Changelog format: `Added`, `Changed`, `Fixed`). Leave existing entries as written unless the change's scope changed.
 - Before committing Rust changes, run:
   - `cargo fmt --all -- --check`
