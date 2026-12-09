@@ -53,6 +53,8 @@ final class Capturer {
         let target: CaptureTarget
         let sides: [PairSide]
         var timer: DispatchSourceTimer?
+        /// Keeps macOS App Nap from throttling the capture timer while Twin is inactive
+        private var activity: NSObjectProtocol?
         /// The last composed frame, for the saved thumbnail; capture queue only
         var lastFrame: CIImage?
         /// Each phone's last screen, shown when a frame does not come
@@ -62,7 +64,18 @@ final class Capturer {
             self.recorder = recorder
             self.target = target
             self.sides = sides
+            self.activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .latencyCritical],
+                reason: "Twin screen recording"
+            )
         }
+        func endActivity() {
+            if let token = activity {
+                activity = nil
+                ProcessInfo.processInfo.endActivity(token)
+            }
+        }
+        deinit { endActivity() }
     }
 
     var isRecording: Bool { recording != nil }
@@ -224,6 +237,7 @@ final class Capturer {
             let duration = recording.recorder.elapsed()
             let thumb = recording.lastFrame.flatMap { self?.thumbnail($0) }
             recording.recorder.finish { result in
+                recording.endActivity()
                 DispatchQueue.main.async {
                     switch result {
                     case .success(let url):
@@ -245,7 +259,10 @@ final class Capturer {
         recording.timer?.cancel()
         let finished = DispatchSemaphore(value: 0)
         queue.async {
-            recording.recorder.finish { _ in finished.signal() }
+            recording.recorder.finish { _ in
+                recording.endActivity()
+                finished.signal()
+            }
         }
         _ = finished.wait(timeout: .now() + 10)
     }

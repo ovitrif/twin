@@ -336,6 +336,7 @@ final class MiniSegment: NSView {
 
 /// The red dot of Record, and the pulsing dot while recording
 final class RecordDot: NSView {
+    var color: NSColor = .systemRed { didSet { layer?.backgroundColor = color.cgColor } }
     var pulsing = false { didSet { updatePulse() } }
     /// Paused: steady and faded
     var dimmed = false { didSet { alphaValue = dimmed ? 0.4 : 1 } }
@@ -344,7 +345,7 @@ final class RecordDot: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.cornerRadius = frame.width / 2
-        layer?.backgroundColor = NSColor.systemRed.cgColor
+        layer?.backgroundColor = color.cgColor
     }
 
     required init?(coder: NSCoder) { nil }

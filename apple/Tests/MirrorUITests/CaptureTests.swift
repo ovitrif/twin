@@ -263,4 +263,19 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(CaptureBar.shortTitle(title: "Pixel Watch 3", isWatch: true), "Watch")
         XCTAssertEqual(CaptureBar.shortTitle(title: "Pixel 10 Pro", isWatch: false), "Pixel")
     }
+
+    func testPausedRecordingUsesDistinctAmberVisualState() {
+        XCTAssertNil(CaptureBar.barTintColor(recording: false, paused: false))
+        let liveTint = CaptureBar.barTintColor(recording: true, paused: false)
+        let pausedTint = CaptureBar.barTintColor(recording: true, paused: true)
+        XCTAssertNotNil(liveTint)
+        XCTAssertNotNil(pausedTint)
+        XCTAssertNotEqual(liveTint, pausedTint, "Paused capture bar must not keep the live red tint")
+
+        let liveRing = CaptureRing.recordingStyle(paused: false)
+        let pausedRing = CaptureRing.recordingStyle(paused: true)
+        XCTAssertEqual(liveRing.color, .systemRed)
+        XCTAssertEqual(pausedRing.color, .systemOrange)
+        XCTAssertNotEqual(liveRing.color, pausedRing.color, "Paused border ring must clearly differ from live red recording")
+    }
 }

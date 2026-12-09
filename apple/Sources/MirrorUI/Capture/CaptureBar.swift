@@ -57,8 +57,10 @@ final class CaptureBar: NSObject {
     private let pause = BarButton(symbol: "pause.fill", title: "", tooltip: "Pause ⌥⌘R")
     private let stop = BarButton(symbol: "stop.fill", title: "", tooltip: "Stop recording and save ⌘R")
 
+    private enum TintState: Equatable { case none, recording, paused }
     private var shown = false
-    private var tinted = false
+    private var tintState: TintState = .none
+    private var tinted: Bool { tintState != .none }
     private var timer: Timer?
     private var clockTimer: Timer?
     /// Keeps the bar up for screenshots in a test VM with no pointer
@@ -259,11 +261,20 @@ final class CaptureBar: NSObject {
         return title.split(separator: " ").first.map(String.init) ?? title
     }
 
+    static func barTintColor(recording: Bool, paused: Bool) -> NSColor? {
+        guard recording else { return nil }
+        return paused
+            ? NSColor.systemOrange.withAlphaComponent(0.16)
+            : NSColor.systemRed.withAlphaComponent(0.13)
+    }
+
     private func refresh() {
         let recording = capturer.isRecording
-        if recording != tinted {
-            tinted = recording
-            tint.color = recording ? NSColor.systemRed.withAlphaComponent(0.13) : nil
+        let paused = recording && capturer.isPaused
+        let nextTint: TintState = !recording ? .none : (paused ? .paused : .recording)
+        if nextTint != tintState {
+            tintState = nextTint
+            tint.color = Self.barTintColor(recording: recording, paused: paused)
         }
         let currentPanes = panes()
         let sides = currentPanes.map(\.side)
@@ -287,13 +298,18 @@ final class CaptureBar: NSObject {
         liveDot.isHidden = !recording
         timerLabel.isHidden = !recording
         targetLabel.isHidden = !recording
-        liveDot.pulsing = recording && !capturer.isPaused
-        liveDot.dimmed = capturer.isPaused
-        pause.setSymbol(capturer.isPaused ? "play.fill" : "pause.fill")
-        pause.toolTip = capturer.isPaused ? "Resume ⌥⌘R" : "Pause ⌥⌘R"
+        liveDot.color = paused ? .systemOrange : .systemRed
+        liveDot.pulsing = recording && !paused
+        liveDot.dimmed = false
+        timerLabel.textColor = paused ? .secondaryLabelColor : .labelColor
+        targetLabel.textColor = paused ? .systemOrange : .secondaryLabelColor
+        targetLabel.font = .systemFont(ofSize: 13, weight: paused ? .semibold : .medium)
+        pause.setSymbol(paused ? "play.fill" : "pause.fill")
+        pause.tint = paused ? .systemOrange : nil
+        pause.toolTip = paused ? "Resume ⌥⌘R" : "Pause ⌥⌘R"
         stop.tint = .systemRed
         if let target = capturer.recordingTarget {
-            targetLabel.stringValue = capturer.isPaused ? "Paused"
+            targetLabel.stringValue = paused ? "Paused"
                 : target == .both ? "Both" : shortTitle(target == .android ? .android : .iphone)
         }
         captures.badge = capturer.unseen
@@ -308,7 +324,7 @@ final class CaptureBar: NSObject {
             clockTimer?.invalidate()
             clockTimer = nil
         }
-        ring.recording(rects: recording ? targetRects(capturer.recordingTarget ?? .both) : [], paused: capturer.isPaused, parent: window)
+        ring.recording(rects: recording ? targetRects(capturer.recordingTarget ?? .both) : [], paused: paused, parent: window)
         layout()
     }
 
@@ -392,7 +408,7 @@ final class CaptureBar: NSObject {
             timerLabel.sizeToFit()
             timerLabel.frame.origin = NSPoint(x: x, y: (size.height - timerLabel.frame.height) / 2)
             x += timerLabel.frame.width
-            if !compact {
+            if !compact || capturer.isPaused {
                 targetLabel.isHidden = false
                 targetLabel.sizeToFit()
                 x += 8
@@ -769,9 +785,14 @@ final class CaptureRing {
         if !rects.isEmpty || fadeOutWork == nil { update() }
     }
 
+    static func recordingStyle(paused: Bool) -> (color: NSColor, opacity: Float) {
+        paused ? (.systemOrange, 0.85) : (.systemRed, 1)
+    }
+
     private func update() {
         if !recordingRects.isEmpty {
-            draw(recordingRects, color: .systemRed, opacity: paused ? 0.42 : 1)
+            let style = Self.recordingStyle(paused: paused)
+            draw(recordingRects, color: style.color, opacity: style.opacity)
         } else if !pickRects.isEmpty {
             scheduleDraw(pickRects, color: .controlAccentColor, opacity: 1, debounce: isVisible)
         } else {
