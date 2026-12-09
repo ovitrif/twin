@@ -3941,7 +3941,7 @@ impl App {
                         "Device name",
                     );
                 });
-                setting_row(ui, "Height", true, |ui| {
+                setting_row(ui, "Phone height", true, |ui| {
                     fields_done |= field(ui, "height", &mut self.height_text, 80.0, "pt", "");
                 });
                 setting_row(ui, "Watch height", true, |ui| {

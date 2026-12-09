@@ -197,7 +197,7 @@ final class CaptureTests: XCTestCase {
         window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 900))
         let capturer = Capturer()
         let bar = CaptureBar(window: window, capturer: capturer)
-        bar.panes = { [(.android, NSRect(x: 0, y: 0, width: 420, height: 900), "Pixel 10 Pro")] }
+        bar.panes = { [(.android, NSRect(x: 0, y: 0, width: 420, height: 900), "Pixel 10 Pro", false)] }
         bar.layoutForTesting()
 
         let single = bar.buttonFrames
@@ -210,12 +210,57 @@ final class CaptureTests: XCTestCase {
         // With two phones side by side, Shot & Record remain centered between the target picker and Captures
         window.setFrame(NSRect(x: 100, y: 100, width: 840, height: 900), display: false)
         bar.panes = {
-            [(.android, NSRect(x: 0, y: 0, width: 414, height: 900), "Pixel 10 Pro"),
-             (.iphone, NSRect(x: 426, y: 0, width: 414, height: 900), "iPhone")]
+            [(.android, NSRect(x: 0, y: 0, width: 414, height: 900), "Pixel 10 Pro", false),
+             (.iphone, NSRect(x: 426, y: 0, width: 414, height: 900), "iPhone", false)]
         }
         bar.layoutForTesting()
         let pair = bar.buttonFrames
         let midCenter = (pair.shot.minX + pair.record.maxX) / 2
         XCTAssertEqual(midCenter, bar.barFrame.width / 2, accuracy: 2, "Two-phone bar should keep Shot and Record centered")
+    }
+
+    func testCaptureBarStaysOpenAcrossTransparentWatchCutoutAndOnCommandHold() {
+        let windowFrame = NSRect(x: 100, y: 200, width: 850, height: 980)
+        let barFrame = NSRect(x: 100, y: 142, width: 850, height: 48)
+        // Transparent region below the circular watch inside windowFrame (Path 1)
+        let belowWatch = NSPoint(x: 750, y: 300)
+
+        // When hidden and without Command, passing through empty cutout does not pop up the bar
+        XCTAssertFalse(CaptureBar.shouldShow(
+            mouse: belowWatch, windowFrame: windowFrame, barFrame: barFrame,
+            shown: false, commandHeld: false, overOwnWindow: false, overBarOrToast: false,
+            isWindowAboveMirror: { false }
+        ))
+
+        // Once shown, crossing the transparent cutout toward Captures keeps the bar open
+        XCTAssertTrue(CaptureBar.shouldShow(
+            mouse: belowWatch, windowFrame: windowFrame, barFrame: barFrame,
+            shown: true, commandHeld: false, overOwnWindow: false, overBarOrToast: false,
+            isWindowAboveMirror: { false }
+        ))
+
+        // Holding Command inside the window/bar rectangle reveals the bar even from the cutout
+        XCTAssertTrue(CaptureBar.shouldShow(
+            mouse: belowWatch, windowFrame: windowFrame, barFrame: barFrame,
+            shown: false, commandHeld: true, overOwnWindow: false, overBarOrToast: false,
+            isWindowAboveMirror: { false }
+        ))
+
+        // If another app's window sits above Twin at that spot, the bar hides
+        XCTAssertFalse(CaptureBar.shouldShow(
+            mouse: belowWatch, windowFrame: windowFrame, barFrame: barFrame,
+            shown: true, commandHeld: true, overOwnWindow: false, overBarOrToast: false,
+            isWindowAboveMirror: { true }
+        ))
+
+        // Outside the window + bar rectangle, the bar hides
+        XCTAssertFalse(CaptureBar.shouldShow(
+            mouse: NSPoint(x: 1100, y: 300), windowFrame: windowFrame, barFrame: barFrame,
+            shown: true, commandHeld: true, overOwnWindow: false, overBarOrToast: false,
+            isWindowAboveMirror: { false }
+        ))
+
+        XCTAssertEqual(CaptureBar.shortTitle(title: "Pixel Watch 3", isWatch: true), "Watch")
+        XCTAssertEqual(CaptureBar.shortTitle(title: "Pixel 10 Pro", isWatch: false), "Pixel")
     }
 }

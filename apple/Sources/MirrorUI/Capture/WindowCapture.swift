@@ -16,7 +16,7 @@ final class WindowCapture: NSObject, NSMenuItemValidation {
         capturer.gapRatio = gapRatio
         capturer.cornerRatio = cornerRatio
         bar = CaptureBar(window: window, capturer: capturer)
-        bar.panes = { sources().map { ($0.side, $0.view.frame, $0.title) } }
+        bar.panes = { sources().map { ($0.side, $0.view.frame, $0.title, $0.cornerRatio == 0.5) } }
         bar.views = { sources().map { ($0.side, $0.view) } }
         var handler: ((String, @escaping (String) -> Void) -> Void)?
         server = CaptureServer { line, reply in handler?(line, reply) }

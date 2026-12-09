@@ -20,8 +20,8 @@ private let fade = 0.15
 final class CaptureBar: NSObject {
     private let window: NSWindow
     let capturer: Capturer
-    /// The phones' frames in the window and their titles, left to right
-    var panes: () -> [(side: PairSide, frame: NSRect, title: String)] = { [] }
+    /// The devices' frames in the window, titles, and watch flag, left to right
+    var panes: () -> [(side: PairSide, frame: NSRect, title: String, isWatch: Bool)] = { [] }
     /// The phones' views, for picking a target by clicking one
     var views: () -> [(side: PairSide, view: MirrorView)] = { [] }
     /// After a target button, a click on a phone picks it instead of tapping it, for a few seconds
@@ -247,9 +247,15 @@ final class CaptureBar: NSObject {
         return all.filter { sides.contains($0.side) }.map { $0.frame.offsetBy(dx: window.frame.minX, dy: window.frame.minY) }
     }
 
-    /// Short names for the target buttons: each phone's first word (`Pixel`, `iPhone`)
+    /// Short names for the target buttons: each device's first word (`Pixel`, `iPhone`), or `Watch` for a round watch
     private func shortTitle(_ side: PairSide) -> String {
-        let title = panes().first { $0.side == side }?.title ?? (side == .android ? "Android" : "iPhone")
+        let pane = panes().first { $0.side == side }
+        let fallback = side == .android ? "Android" : "iPhone"
+        return Self.shortTitle(title: pane?.title ?? fallback, isWatch: pane?.isWatch ?? false)
+    }
+
+    static func shortTitle(title: String, isWatch: Bool) -> String {
+        if isWatch { return "Watch" }
         return title.split(separator: " ").first.map(String.init) ?? title
     }
 
@@ -259,13 +265,17 @@ final class CaptureBar: NSObject {
             tinted = recording
             tint.color = recording ? NSColor.systemRed.withAlphaComponent(0.13) : nil
         }
-        let sides = panes().map(\.side)
+        let currentPanes = panes()
+        let sides = currentPanes.map(\.side)
+        let rightIsWatch = currentPanes.first { $0.side == .iphone }?.isWatch ?? false
         for (target, button) in targetButtons {
             button.selected = capturer.target == target
             switch target {
             case .both: button.setTitle("Both")
             case .android: button.setTitle(shortTitle(.android))
-            case .iphone: button.setTitle(shortTitle(.iphone))
+            case .iphone:
+                button.setSymbol(rightIsWatch ? "applewatch" : "iphone")
+                button.setTitle(shortTitle(.iphone))
             }
             button.isHidden = target != .both && !sides.contains(target == .android ? .android : .iphone)
         }
@@ -473,6 +483,34 @@ final class CaptureBar: NSObject {
         window.isVisible && !window.isMiniaturized && !window.styleMask.contains(.fullScreen) && !panes().isEmpty
     }
 
+    /// Decides whether the capture bar should stay visible for the pointer.
+    /// Hovering a mirror pane reveals it; once visible (or while ⌘ is held),
+    /// crossing transparent cutouts inside the window or the gap down to the
+    /// bar keeps it open unless another window sits above Twin there.
+    static func shouldShow(
+        mouse: NSPoint,
+        windowFrame: NSRect,
+        barFrame: NSRect,
+        shown: Bool,
+        commandHeld: Bool,
+        overOwnWindow: Bool,
+        overBarOrToast: Bool,
+        isWindowAboveMirror: () -> Bool
+    ) -> Bool {
+        if overOwnWindow || overBarOrToast { return true }
+        guard shown || commandHeld else { return false }
+        let bridge = windowFrame.union(barFrame).insetBy(dx: -4, dy: -barGap)
+        guard bridge.contains(mouse) else { return false }
+        return !isWindowAboveMirror()
+    }
+
+    private func isWindowAboveMirror(_ number: Int, ownWindowNumbers: [Int]) -> Bool {
+        if number == 0 || ownWindowNumbers.contains(number) { return false }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .excludeDesktopElements],
+                                              CGWindowID(window.windowNumber)) as? [[String: Any]] ?? []
+        return list.contains { ($0[kCGWindowNumber as String] as? Int) == number }
+    }
+
     private func tick() {
         guard canShow else {
             if shown { hide() }
@@ -485,7 +523,18 @@ final class CaptureBar: NSObject {
         let overWindow = window.frame.contains(mouse) && ours.contains(top)
         let overBar = shown && panel.frame.insetBy(dx: -4, dy: -barGap).contains(mouse)
         let overToast = toast.isShown && toast.panel.frame.contains(mouse)
-        let want = overWindow || overBar || overToast || capturer.isRecording
+        let commandHeld = NSEvent.modifierFlags.contains(.command)
+        let hoverWant = Self.shouldShow(
+            mouse: mouse,
+            windowFrame: window.frame,
+            barFrame: shown ? panel.frame : barFrame,
+            shown: shown,
+            commandHeld: commandHeld,
+            overOwnWindow: overWindow,
+            overBarOrToast: overBar || overToast,
+            isWindowAboveMirror: { self.isWindowAboveMirror(top, ownWindowNumbers: ours) }
+        )
+        let want = hoverWant || capturer.isRecording
             || capturesPopover.isShown || settingsPopover.isShown || forceShow
         if want && !shown { show() } else if !want && shown { hide() }
         if shown && panel.level != window.level { panel.level = window.level }
