@@ -13,6 +13,8 @@ pub enum Target {
     Both,
     #[value(alias = "pixel")]
     Android,
+    Watch,
+    #[value(alias = "ios")]
     Iphone,
 }
 
@@ -21,6 +23,7 @@ impl Target {
         match self {
             Target::Both => "both",
             Target::Android => "android",
+            Target::Watch => "watch",
             Target::Iphone => "iphone",
         }
     }
@@ -29,6 +32,9 @@ impl Target {
     fn fits(self, phones: &[String]) -> bool {
         match self {
             Target::Both => !phones.is_empty(),
+            Target::Watch => phones
+                .iter()
+                .any(|phone| phone == "iphone" || phone == "android"),
             side => phones.iter().any(|phone| phone == side.word()),
         }
     }
@@ -148,11 +154,27 @@ fn windows() -> Vec<Window> {
 fn no_window(target: Option<Target>) -> anyhow::Error {
     match target {
         Some(Target::Android) => anyhow::anyhow!("no Twin Mirror window shows an Android phone"),
+        Some(Target::Watch) => anyhow::anyhow!("no Twin Mirror window shows a Wear OS watch"),
         Some(Target::Iphone) => anyhow::anyhow!("no Twin Mirror window shows an iPhone"),
         _ => anyhow::anyhow!(
             "no Twin Mirror window is open: start one with `twin iphone mirror` or from the Twin menu"
         ),
     }
+}
+
+/// Resolves `Target::Watch` to the actual mirror window and pane side (`android` or `iphone`).
+fn resolve_watch_window() -> Result<(PathBuf, &'static str)> {
+    for window in crate::agent::live_windows() {
+        if let Some(dev) = window.devices.iter().find(|d| d.is_watch) {
+            let side = if dev.side == "android" {
+                "android"
+            } else {
+                "iphone"
+            };
+            return Ok((window.socket, side));
+        }
+    }
+    Err(no_window(Some(Target::Watch)))
 }
 
 /// The newest window that shows `target`
@@ -175,12 +197,14 @@ const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(75);
 
 /// `twin shot [target]`: prints the saved PNG's path
 pub fn shot(target: Option<Target>) -> Result<()> {
-    let window = window_for(target)?;
-    let path = parse_reply(&request(
-        &window.socket,
-        &with_target("shot", target),
-        ANSWER_TIMEOUT,
-    )?)?;
+    let (socket, cmd) = if target == Some(Target::Watch) {
+        let (socket, side) = resolve_watch_window()?;
+        (socket, format!("shot {side}"))
+    } else {
+        let window = window_for(target)?;
+        (window.socket, with_target("shot", target))
+    };
+    let path = parse_reply(&request(&socket, &cmd, ANSWER_TIMEOUT)?)?;
     println!("{path}");
     Ok(())
 }
@@ -190,27 +214,34 @@ pub fn shot(target: Option<Target>) -> Result<()> {
 pub fn record(action: RecordAction, target: Option<Target>) -> Result<()> {
     match action {
         RecordAction::Start => {
-            let window = window_for(target)?;
-            let answer = parse_reply(&request(
-                &window.socket,
-                &with_target("record start", target),
-                ANSWER_TIMEOUT,
-            )?)?;
+            let (socket, cmd) = if target == Some(Target::Watch) {
+                let (socket, side) = resolve_watch_window()?;
+                (socket, format!("record start {side}"))
+            } else {
+                let window = window_for(target)?;
+                (window.socket, with_target("record start", target))
+            };
+            let answer = parse_reply(&request(&socket, &cmd, ANSWER_TIMEOUT)?)?;
             println!("{answer}");
             Ok(())
         }
         RecordAction::Stop => {
             // Stop whichever window records; with a target, only one showing it
-            let candidates: Vec<Window> = windows()
-                .into_iter()
-                .filter(|window| target.unwrap_or(Target::Both).fits(&window.phones))
-                .collect();
+            let candidates: Vec<PathBuf> = if target == Some(Target::Watch) {
+                vec![resolve_watch_window()?.0]
+            } else {
+                windows()
+                    .into_iter()
+                    .filter(|window| target.unwrap_or(Target::Both).fits(&window.phones))
+                    .map(|window| window.socket)
+                    .collect()
+            };
             if candidates.is_empty() {
                 return Err(no_window(target));
             }
             let mut last_error = None;
-            for window in candidates {
-                match request(&window.socket, "record stop", ANSWER_TIMEOUT)
+            for socket in candidates {
+                match request(&socket, "record stop", ANSWER_TIMEOUT)
                     .map_err(anyhow::Error::from)
                     .and_then(|reply| parse_reply(&reply))
                 {

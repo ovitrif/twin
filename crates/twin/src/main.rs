@@ -193,7 +193,7 @@ enum CliCommand {
     Shot {
         #[arg(
             value_enum,
-            help = "Which phones: both (default), android (or pixel), iphone"
+            help = "Which devices: both (default), android (or pixel), watch, iphone"
         )]
         target: Option<capture::Target>,
     },
@@ -206,7 +206,7 @@ enum CliCommand {
         action: capture::RecordAction,
         #[arg(
             value_enum,
-            help = "Which phones: both (default), android (or pixel), iphone"
+            help = "Which devices: both (default), android (or pixel), watch, iphone"
         )]
         target: Option<capture::Target>,
     },
@@ -634,7 +634,9 @@ fn handle_cli_command(command: &CliCommand, args: &Args) -> Result<()> {
             diff,
             all,
         } => ui_tree::run(device.as_deref(), *json, *diff, *all, args.adb.clone()),
-        CliCommand::Tap { device, x, y, hold } => agent::tap(device, *x, *y, *hold),
+        CliCommand::Tap { device, x, y, hold } => {
+            agent::tap(device, *x, *y, *hold, args.adb.clone())
+        }
         CliCommand::Swipe {
             device,
             x1,
@@ -642,7 +644,7 @@ fn handle_cli_command(command: &CliCommand, args: &Args) -> Result<()> {
             x2,
             y2,
             ms,
-        } => agent::swipe(device, *x1, *y1, *x2, *y2, *ms),
+        } => agent::swipe(device, *x1, *y1, *x2, *y2, *ms, args.adb.clone()),
         CliCommand::Type { device, text } => agent::type_text(device, text),
         CliCommand::Key { device, key } => agent::key(device, key),
         CliCommand::Button { device, button } => agent::button(device, button),

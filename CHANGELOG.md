@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Mirror window titles default to each connected device's own name when left empty, while preserving any custom title you set (including `Android`, `Watch`, or `iPhone`).
-- Renamed Settings layout fields to "Phone height", "Watch height", and "Gap between screens", and replaced middot setup status text with green/gray check indicators and right-aligned detail text.
+- Renamed Settings layout fields to "Phone height", "Watch height", and "Gap between screens", and replaced middot setup status text with larger bare checkmarks (green when ready, muted gray when missing) and right-aligned detail text.
+- Added `watch` as a direct target for `twin shot` and `twin record`, saved baseline screenshots immediately on `twin session start`, auto-woke idle Wear OS displays before agent touch input, filtered out top-bar/watch clock ticks from screen-change watching, aligned trace timestamps to local time, and made session log tails auto-reconnect across brief USB or Wi-Fi drops.
 
 ### Fixed
 - Keep the capture bar open when moving the pointer across the transparent cutout beside a round watch pane in Side by side.

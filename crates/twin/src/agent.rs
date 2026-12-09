@@ -187,9 +187,90 @@ fn send_control(device: &str, command: &str) -> Result<()> {
     Ok(())
 }
 
+/// Checks whether `dumpsys input` reports display 0 in `NonInteractiveDisplays`.
+fn display_zero_is_non_interactive(dumpsys: &str) -> bool {
+    let mut in_section = false;
+    for line in dumpsys.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("NonInteractiveDisplays:") {
+            let rest = rest.trim();
+            if rest == "<none>" {
+                return false;
+            }
+            if rest.split_whitespace().any(|tok| tok == "0") {
+                return true;
+            }
+            in_section = true;
+            continue;
+        }
+        if in_section {
+            if trimmed == "0" {
+                return true;
+            }
+            if trimmed.chars().all(|c| c.is_ascii_digit()) && !trimmed.is_empty() {
+                continue;
+            }
+            break;
+        }
+    }
+    false
+}
+
+/// Wear OS watches on a charger can stay awake (`mWakefulness=Awake`) while
+/// moving Display 0 into `NonInteractiveDisplays`, causing InputDispatcher to
+/// silently drop touches. A brief sleep/wakeup cycle restores interactivity.
+fn ensure_watch_interactive(window: &WindowInfo, resolved: &str, adb_override: Option<PathBuf>) {
+    let Some(serial) = window
+        .devices
+        .iter()
+        .find(|d| d.kind == resolved && d.is_watch)
+        .and_then(|d| d.id.as_deref())
+    else {
+        return;
+    };
+    let Ok(adb) = Adb::resolve(adb_override) else {
+        return;
+    };
+    let Ok(out) = Command::new(adb.path())
+        .args([
+            "-s",
+            serial,
+            "shell",
+            "dumpsys input | grep -A 4 NonInteractiveDisplays",
+        ])
+        .stdin(Stdio::null())
+        .output()
+    else {
+        return;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    if !display_zero_is_non_interactive(&text) {
+        return;
+    }
+    let _ = Command::new(adb.path())
+        .args([
+            "-s",
+            serial,
+            "shell",
+            "input keyevent KEYCODE_SLEEP; sleep 0.25; input keyevent KEYCODE_WAKEUP",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    thread::sleep(Duration::from_millis(250));
+}
+
 /// `twin tap <device> <x> <y> [--hold <ms>]`
-pub fn tap(device: &str, x: f64, y: f64, hold_ms: Option<u64>) -> Result<()> {
-    let (_, resolved) = find_window_for_device(device)?;
+pub fn tap(
+    device: &str,
+    x: f64,
+    y: f64,
+    hold_ms: Option<u64>,
+    adb_override: Option<PathBuf>,
+) -> Result<()> {
+    let (window, resolved) = find_window_for_device(device)?;
+    ensure_watch_interactive(&window, &resolved, adb_override);
     let cmd = match hold_ms {
         Some(ms) => format!("tap {resolved} {x} {y} {ms}"),
         None => format!("tap {resolved} {x} {y}"),
@@ -205,8 +286,10 @@ pub fn swipe(
     x2: f64,
     y2: f64,
     duration_ms: Option<u64>,
+    adb_override: Option<PathBuf>,
 ) -> Result<()> {
-    let (_, resolved) = find_window_for_device(device)?;
+    let (window, resolved) = find_window_for_device(device)?;
+    ensure_watch_interactive(&window, &resolved, adb_override);
     let cmd = match duration_ms {
         Some(ms) => format!("swipe {resolved} {x1} {y1} {x2} {y2} {ms}"),
         None => format!("swipe {resolved} {x1} {y1} {x2} {y2}"),
@@ -312,6 +395,10 @@ fn session_start(
         .with_context(|| format!("linking {}", current.display()))?;
 
     let windows = live_windows();
+    // Save immediate baseline PNGs for every open pane so `latestScreenshots` is ready at once
+    for window in &windows {
+        let _ = capture::request(&window.socket, "snapshot", Duration::from_secs(5));
+    }
     let devices: Vec<MirroredDevice> = windows
         .iter()
         .flat_map(|w| w.devices.iter().cloned())
@@ -523,6 +610,36 @@ fn session_list(limit: usize, json: bool) -> Result<()> {
     Ok(())
 }
 
+/// Spawns a resilient background log-tail command that auto-reconnects after a
+/// brief USB/Wi-Fi drop and cleanly kills its child when receiving SIGTERM.
+fn spawn_resilient_log_tail(
+    program: &str,
+    args: &[&str],
+    stdout_file: File,
+    stderr_file: File,
+) -> std::io::Result<std::process::Child> {
+    #[cfg(unix)]
+    {
+        const LOOP_SCRIPT: &str = r#"trap 'kill $child 2>/dev/null; exit 0' TERM INT; while true; do "$@" & child=$!; wait $child; sleep 2; done"#;
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", LOOP_SCRIPT, "_", program]);
+        cmd.args(args);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::from(stdout_file))
+            .stderr(Stdio::from(stderr_file));
+        cmd.spawn()
+    }
+    #[cfg(not(unix))]
+    {
+        Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(stdout_file))
+            .stderr(Stdio::from(stderr_file))
+            .spawn()
+    }
+}
+
 fn start_log_tails(
     logs_dir: &Path,
     devices: &[MirroredDevice],
@@ -548,12 +665,8 @@ fn start_log_tails(
             let Some(udid) = dev.id.as_deref() else {
                 continue;
             };
-            if let Ok(child) = Command::new("idevicesyslog")
-                .args(["-u", udid])
-                .stdin(Stdio::null())
-                .stdout(Stdio::from(file))
-                .stderr(Stdio::from(err_file))
-                .spawn()
+            if let Ok(child) =
+                spawn_resilient_log_tail("idevicesyslog", &["-u", udid], file, err_file)
             {
                 entries.push(LogPidEntry {
                     device: dev.kind.clone(),
@@ -564,13 +677,13 @@ fn start_log_tails(
             }
         } else if let (Some(adb), Some(serial)) = (&adb, dev.id.as_deref()) {
             // `-T 1` starts from now so the session log begins cleanly at QA start
-            if let Ok(child) = Command::new(adb.path())
-                .args(["-s", serial, "logcat", "-v", "time", "-T", "1"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::from(file))
-                .stderr(Stdio::from(err_file))
-                .spawn()
-            {
+            let adb_str = adb.path().to_string_lossy().to_string();
+            if let Ok(child) = spawn_resilient_log_tail(
+                &adb_str,
+                &["-s", serial, "logcat", "-v", "time", "-T", "1"],
+                file,
+                err_file,
+            ) {
                 entries.push(LogPidEntry {
                     device: dev.kind.clone(),
                     pid: child.id(),
@@ -1312,5 +1425,18 @@ mod tests {
         });
         assert!(format_trace_line(&h).contains("[HUMAN] watch tap (0.500,0.750)"));
         assert!(format_trace_line(&a).contains("[AGENT] iphone type \"1000\""));
+    }
+
+    #[test]
+    fn detects_non_interactive_display_zero() {
+        assert!(!display_zero_is_non_interactive(
+            "  NonInteractiveDisplays: <none>\n  Configuration:\n"
+        ));
+        assert!(display_zero_is_non_interactive(
+            "  NonInteractiveDisplays:\n    0\n    14\n  Configuration:\n"
+        ));
+        assert!(!display_zero_is_non_interactive(
+            "  NonInteractiveDisplays:\n    14\n  Configuration:\n"
+        ));
     }
 }

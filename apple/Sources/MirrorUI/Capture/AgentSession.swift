@@ -16,6 +16,7 @@ struct ScreenChangeDetector {
     let changeThreshold: Double
     let settleInterval: TimeInterval
     let maxAnimationInterval: TimeInterval
+    let isWatch: Bool
 
     private(set) var lastSample: [UInt8]?
     private var lastCommitted: [UInt8]?
@@ -23,20 +24,67 @@ struct ScreenChangeDetector {
     private var lastChangedAt: TimeInterval?
     private var peakDiff: Double = 0
 
-    init(changeThreshold: Double = 0.012, settleInterval: TimeInterval = 0.45, maxAnimationInterval: TimeInterval = 3.0) {
+    init(changeThreshold: Double = 0.012, settleInterval: TimeInterval = 0.45,
+         maxAnimationInterval: TimeInterval = 3.0, isWatch: Bool = false) {
         self.changeThreshold = changeThreshold
         self.settleInterval = settleInterval
         self.maxAnimationInterval = maxAnimationInterval
+        self.isWatch = isWatch
     }
 
-    static func meanAbsoluteDiff(_ a: [UInt8], _ b: [UInt8]) -> Double {
+    /// Computes mean absolute luma diff on a top-down 16×16 grid while ignoring
+    /// tiny clock/battery ticks in the top status strip (phones) or top-center
+    /// clock pill (watches). Broad top banners (OS notifications) still trigger.
+    static func meanAbsoluteDiff(_ a: [UInt8], _ b: [UInt8], isWatch: Bool = false) -> Double {
         let count = min(a.count, b.count)
         guard count > 0 else { return 0 }
-        var sum = 0
-        for i in 0..<count {
-            sum += abs(Int(a[i]) - Int(b[i]))
+        guard count == 256 else {
+            var sum = 0
+            for i in 0..<count { sum += abs(Int(a[i]) - Int(b[i])) }
+            return Double(sum) / (Double(count) * 255.0)
         }
-        return Double(sum) / (Double(count) * 255.0)
+
+        if isWatch {
+            // Mask top-center watch clock pill (rows 0..1, cols 4..11) when nothing else changed
+            var bodySum = 0
+            var bodyCount = 0
+            var totalSum = 0
+            for idx in 0..<256 {
+                let row = idx / 16
+                let col = idx % 16
+                let d = abs(Int(a[idx]) - Int(b[idx]))
+                totalSum += d
+                let inClockPill = row <= 1 && col >= 4 && col <= 11
+                if !inClockPill {
+                    bodySum += d
+                    bodyCount += 1
+                }
+            }
+            let bodyDiff = Double(bodySum) / (Double(bodyCount) * 255.0)
+            if bodyDiff < 0.006 {
+                return bodyDiff
+            }
+            return Double(totalSum) / (256.0 * 255.0)
+        }
+
+        // Phone: ignore row 0 (top status bar clock/battery/signal ticks) unless
+        // a broad banner/overlay changed at least 6 cells across row 0.
+        var row0Changed = 0
+        var row0Sum = 0
+        var bodySum = 0
+        for idx in 0..<256 {
+            let d = abs(Int(a[idx]) - Int(b[idx]))
+            if idx < 16 {
+                row0Sum += d
+                if d >= 12 { row0Changed += 1 }
+            } else {
+                bodySum += d
+            }
+        }
+        if row0Changed >= 6 {
+            return Double(row0Sum + bodySum) / (256.0 * 255.0)
+        }
+        return Double(bodySum) / (240.0 * 255.0)
     }
 
     /// Feeds a new downsampled luma buffer at `now`.
@@ -48,13 +96,13 @@ struct ScreenChangeDetector {
             lastCommitted = sample
             return nil
         }
-        let stepDiff = Self.meanAbsoluteDiff(prev, sample)
+        let stepDiff = Self.meanAbsoluteDiff(prev, sample, isWatch: isWatch)
         lastSample = sample
 
         if stepDiff >= changeThreshold {
             if dirtySince == nil { dirtySince = now }
             lastChangedAt = now
-            let committedDiff = lastCommitted.map { Self.meanAbsoluteDiff($0, sample) } ?? stepDiff
+            let committedDiff = lastCommitted.map { Self.meanAbsoluteDiff($0, sample, isWatch: isWatch) } ?? stepDiff
             peakDiff = max(peakDiff, max(stepDiff, committedDiff))
             if let since = dirtySince, now - since >= maxAnimationInterval {
                 return commit(sample)
@@ -65,7 +113,7 @@ struct ScreenChangeDetector {
         guard let changedAt = lastChangedAt else { return nil }
         if now - changedAt >= settleInterval {
             // Confirm it actually differs from the last committed frame (ignores brief blink-back)
-            let committedDiff = lastCommitted.map { Self.meanAbsoluteDiff($0, sample) } ?? peakDiff
+            let committedDiff = lastCommitted.map { Self.meanAbsoluteDiff($0, sample, isWatch: isWatch) } ?? peakDiff
             if committedDiff >= changeThreshold * 0.5 || peakDiff >= changeThreshold * 2 {
                 return commit(sample)
             }
@@ -77,7 +125,7 @@ struct ScreenChangeDetector {
     }
 
     private mutating func commit(_ sample: [UInt8]) -> Double {
-        let diff = max(peakDiff, lastCommitted.map { Self.meanAbsoluteDiff($0, sample) } ?? peakDiff)
+        let diff = max(peakDiff, lastCommitted.map { Self.meanAbsoluteDiff($0, sample, isWatch: isWatch) } ?? peakDiff)
         lastCommitted = sample
         dirtySince = nil
         lastChangedAt = nil
@@ -96,6 +144,7 @@ final class AgentSessionStore {
     private let maxLiveScreens = 40
     private let iso: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
+        f.timeZone = .current
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f
     }()
@@ -232,6 +281,28 @@ final class AgentSessionStore {
         }
     }
 
+    /// Saves a baseline screenshot for `device` (`baseline-<device>.png` and `latest-<device>.png`)
+    /// without emitting a synthetic `screen_changed` event (called on `twin session start`).
+    func saveBaseline(device: String, pngData: Data) {
+        let safeDevice = device.replacingOccurrences(of: "/", with: "-")
+        queue.async { [weak self] in
+            guard let self else { return }
+            let (_, dir, _) = self.activeDirectory()
+            self.ensureLayout(dir)
+            let screensDir = dir.appendingPathComponent("screens", isDirectory: true)
+            let baseline = screensDir.appendingPathComponent("baseline-\(safeDevice).png")
+            let latest = screensDir.appendingPathComponent("latest-\(safeDevice).png")
+            do {
+                try pngData.write(to: baseline, options: .atomic)
+                try pngData.write(to: latest, options: .atomic)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: baseline.path)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: latest.path)
+            } catch {
+                return
+            }
+        }
+    }
+
     /// Blocks until queued writes flush (for tests)
     func flushForTesting() { queue.sync {} }
 
@@ -297,7 +368,7 @@ final class ScreenWatcher {
             guard let image = phone.view.displayedImage() else { continue }
             guard let luma = downsampleLuma16(image) else { continue }
             let key = phone.deviceKey
-            var detector = detectors[key] ?? ScreenChangeDetector()
+            var detector = detectors[key] ?? ScreenChangeDetector(isWatch: phone.isWatch)
             if let diff = detector.observe(luma, at: now) {
                 if let png = srgbContext.pngRepresentation(of: image, format: .RGBA8, colorSpace: srgb) {
                     store.recordScreenChange(device: key, title: phone.title, diff: diff, pngData: png)
@@ -307,9 +378,11 @@ final class ScreenWatcher {
         }
     }
 
-    private func downsampleLuma16(_ image: CIImage) -> [UInt8]? {
+    /// Downsamples `image` to a top-down 16×16 luma grid where row 0 is the top of the screen
+    static func downsampleTopDownLuma16(_ image: CIImage, context: CIContext, colorSpace: CGColorSpace) -> [UInt8]? {
         let extent = image.extent
         guard extent.width > 0, extent.height > 0 else { return nil }
+        // CIContext.render(_:toBitmap:) writes row 0 from bounds.maxY (top of the screen)
         let scaled = image
             .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
             .transformed(by: CGAffineTransform(scaleX: 16.0 / extent.width, y: 16.0 / extent.height))
@@ -318,9 +391,13 @@ final class ScreenWatcher {
             guard let ptr = raw.baseAddress else { return }
             context.render(scaled, toBitmap: ptr, rowBytes: 16,
                            bounds: CGRect(x: 0, y: 0, width: 16, height: 16),
-                           format: .L8, colorSpace: gray)
+                           format: .L8, colorSpace: colorSpace)
         }
         return pixels
+    }
+
+    private func downsampleLuma16(_ image: CIImage) -> [UInt8]? {
+        Self.downsampleTopDownLuma16(image, context: context, colorSpace: gray)
     }
 }
 
@@ -395,6 +472,20 @@ enum AgentInputController {
             } else {
                 reply("error could not encode info")
             }
+            return true
+
+        case "snapshot":
+            let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+            let ctx = CIContext(options: [.workingColorSpace: srgb, .cacheIntermediates: false])
+            var saved = 0
+            for phone in phones {
+                guard let image = phone.view.displayedImage(),
+                      let png = ctx.pngRepresentation(of: image, format: .RGBA8, colorSpace: srgb) else { continue }
+                store.saveBaseline(device: phone.deviceKey, pngData: png)
+                saved += 1
+            }
+            store.flushForTesting()
+            reply("ok \(saved)")
             return true
 
         case "tap":

@@ -2281,22 +2281,21 @@ fn tool_row(
         ui.allocate_exact_size(vec2(ui.available_width(), kit::SETTING_ROW), Sense::hover());
     let painter = ui.painter();
     let ready = info.is_some_and(|tool| tool.available && tool.warnings.is_empty());
-    let check_glyph = if ready { ph::CHECK_SQUARE } else { ph::SQUARE };
     let check_color = if ready {
         theme::green()
     } else {
         theme::icon_muted()
     };
-    let check_pos = egui::pos2(rect.left() + kit::ROW_LEFT + 7.5, rect.center().y);
+    let check_pos = egui::pos2(rect.left() + kit::ROW_LEFT + 8.0, rect.center().y);
     painter.text(
         check_pos,
         egui::Align2::CENTER_CENTER,
-        check_glyph,
-        theme::icon_font(15.0),
+        ph::CHECK,
+        theme::icon_font(18.0),
         check_color,
     );
     painter.text(
-        egui::pos2(rect.left() + kit::ROW_LEFT + 23.0, rect.center().y),
+        egui::pos2(rect.left() + kit::ROW_LEFT + 25.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         name,
         kit::regular_font(13.0),

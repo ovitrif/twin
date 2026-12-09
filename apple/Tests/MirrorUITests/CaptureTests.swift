@@ -337,4 +337,47 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(px.x, 0.5, accuracy: 0.001)
         XCTAssertEqual(px.y, 0.5, accuracy: 0.001)
     }
+
+    func testScreenChangeDetectorIgnoresClockTicksButTriggersOnNotifications() {
+        // 1. Phone status-bar clock tick (2 cells in row 0) is ignored
+        var phoneDetector = ScreenChangeDetector(changeThreshold: 0.012, settleInterval: 0.4, isWatch: false)
+        let base = [UInt8](repeating: 10, count: 256)
+        var clockTick = base
+        clockTick[1] = 240
+        clockTick[2] = 240
+        XCTAssertNil(phoneDetector.observe(base, at: 0.0))
+        XCTAssertNil(phoneDetector.observe(clockTick, at: 0.25))
+        XCTAssertNil(phoneDetector.observe(clockTick, at: 0.8))
+
+        // 2. Heads-up OS notification banner across top rows still triggers
+        var banner = base
+        for idx in 0..<48 { banner[idx] = 220 }
+        XCTAssertNil(phoneDetector.observe(banner, at: 1.0))
+        let bannerDiff = phoneDetector.observe(banner, at: 1.5)
+        XCTAssertNotNil(bannerDiff)
+
+        // 3. Watch top-center clock pill tick (rows 0..1, cols 4..11) is ignored
+        var watchDetector = ScreenChangeDetector(changeThreshold: 0.012, settleInterval: 0.4, isWatch: true)
+        var watchClock = base
+        for row in 0...1 {
+            for col in 4...11 {
+                watchClock[row * 16 + col] = 240
+            }
+        }
+        XCTAssertNil(watchDetector.observe(base, at: 0.0))
+        XCTAssertNil(watchDetector.observe(watchClock, at: 0.25))
+        XCTAssertNil(watchDetector.observe(watchClock, at: 0.8))
+
+        // 4. Downsample places top of CIImage in row 0
+        let topWhite = CIImage(color: CIColor(red: 1, green: 1, blue: 1))
+            .cropped(to: CGRect(x: 0, y: 80, width: 100, height: 20))
+        let bottomBlack = CIImage(color: CIColor(red: 0, green: 0, blue: 0))
+            .cropped(to: CGRect(x: 0, y: 0, width: 100, height: 80))
+        let composed = topWhite.composited(over: bottomBlack).cropped(to: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let gray = CGColorSpaceCreateDeviceGray()
+        let ctx = CIContext(options: [.workingColorSpace: gray])
+        let grid = ScreenWatcher.downsampleTopDownLuma16(composed, context: ctx, colorSpace: gray)!
+        XCTAssertGreaterThan(grid[0], 200)
+        XCTAssertLessThan(grid[255], 30)
+    }
 }
