@@ -107,11 +107,12 @@ struct CaptureLayout: Equatable {
     /// `screens` are the phones' screens in pixels, left to right. Each long
     /// side becomes the longest of them, so no phone is scaled down; `gapRatio`
     /// is the window's gap over its phones' long side.
-    static func make(screens: [CGSize], gapRatio: CGFloat) -> CaptureLayout {
+    static func make(screens: [CGSize], scales: [CGFloat] = [], gapRatio: CGFloat) -> CaptureLayout {
         let long = screens.map { max($0.width, $0.height) }.max() ?? 0
         guard long > 0 else { return CaptureLayout(size: .zero, rects: []) }
-        let sizes = screens.map { screen -> CGSize in
-            let scale = long / max(screen.width, screen.height)
+        let sizes = screens.enumerated().map { index, screen -> CGSize in
+            let paneScale = index < scales.count ? scales[index] : 1
+            let scale = (long * paneScale) / max(screen.width, screen.height)
             return CGSize(width: (screen.width * scale).rounded(), height: (screen.height * scale).rounded())
         }
         let gap = screens.count > 1 ? (long * gapRatio).rounded() : 0

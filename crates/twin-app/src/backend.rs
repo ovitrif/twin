@@ -104,11 +104,12 @@ pub enum PairingPhase {
 }
 
 pub struct PairMirror {
-    /// The two phones' mirror keys, Android first, so both rows read as mirroring
+    /// The two devices' mirror keys, left first, so both rows read as mirroring
     pub keys: [String; 2],
     /// Which of the two Twin shows; one stopped from its own row is hidden
     pub shown: [bool; 2],
-    udid: String,
+    /// Notification target for `dmb pane` (iPhone UDID or right-pane serial)
+    pair_id: String,
     child: Child,
 }
 
@@ -1069,22 +1070,22 @@ impl Shared {
     }
 }
 
-/// Watch-friendly window options: circular frame, compact square height, and
-/// the watch's own model name as the window title.
+/// Resolves solo mirror options for a phone or Wear OS watch: empty titles fall
+/// back to the connected device's name, and watches use a circular frame and
+/// their configured watch height.
 pub(crate) fn effective_mirror_options(
     device: &DeviceInfo,
     mut pair_options: PairOptions,
+    watch_title: &str,
+    watch_height: u32,
 ) -> PairOptions {
     if device.is_watch {
         pair_options.round = true;
-        pair_options.height = if pair_options.height == 0 {
-            400
-        } else {
-            pair_options.height.min(420)
-        };
-        if !device.name.is_empty() {
-            pair_options.android_title = device.name.clone();
-        }
+        pair_options.height = watch_height;
+        pair_options.android_title = crate::config::resolved_title(watch_title, &device.name);
+    } else {
+        pair_options.android_title =
+            crate::config::resolved_title(&pair_options.android_title, &device.name);
     }
     pair_options
 }
@@ -1093,10 +1094,13 @@ pub fn start_mirror(
     shared: Arc<Mutex<Shared>>,
     ctx: Context,
     device: DeviceInfo,
-    options: twin_core::scrcpy::ScrcpyOptions,
+    mut options: twin_core::scrcpy::ScrcpyOptions,
     pair_options: PairOptions,
+    watch_title: &str,
+    watch_height: u32,
 ) {
-    let pair_options = effective_mirror_options(&device, pair_options);
+    let pair_options = effective_mirror_options(&device, pair_options, watch_title, watch_height);
+    options.window_title = pair_options.android_title.clone();
     let mirror_key = device.mirror_key.clone();
     if !begin_mirror_start(&shared, &ctx, &mirror_key, &device.name) {
         return;
@@ -1224,7 +1228,7 @@ pub fn start_iphone_mirror(
     if !begin_mirror_start(&shared, &ctx, &mirror_key, &iphone.name) {
         return;
     }
-    let title = title.to_string();
+    let title = crate::config::resolved_title(title, &iphone.name);
     // Starting Twin Mirror runs dmb, off the UI thread
     thread::spawn(move || {
         let _spawn = MIRROR_SPAWN_LOCK
@@ -1279,9 +1283,45 @@ pub fn start_pair(
     ctx: Context,
     device: DeviceInfo,
     iphone: Iphone,
-    options: PairOptions,
+    mut options: PairOptions,
 ) {
+    options.android_title = crate::config::resolved_title(&options.android_title, &device.name);
+    options.iphone_title = crate::config::resolved_title(&options.iphone_title, &iphone.name);
     let keys = [device.mirror_key.clone(), iphone_mirror_key(&iphone)];
+    let pair_id = iphone.udid.clone();
+    let label = format!("{} and {}", device.name, iphone.name);
+    spawn_pair_window(shared, ctx, keys, pair_id, label, move |dmb| {
+        dmb.spawn_pair(&device.serial, &iphone.udid, &options)
+    });
+}
+
+/// Opens side by side for an Android phone and a Wear OS watch.
+pub fn start_watch_pair(
+    shared: Arc<Mutex<Shared>>,
+    ctx: Context,
+    phone: DeviceInfo,
+    watch: DeviceInfo,
+    mut options: PairOptions,
+) {
+    options.android_title = crate::config::resolved_title(&options.android_title, &phone.name);
+    options.iphone_title = crate::config::resolved_title(&options.iphone_title, &watch.name);
+    options.second_round = watch.is_watch;
+    let keys = [phone.mirror_key.clone(), watch.mirror_key.clone()];
+    let pair_id = watch.serial.clone();
+    let label = format!("{} and {}", phone.name, watch.name);
+    spawn_pair_window(shared, ctx, keys, pair_id, label, move |dmb| {
+        dmb.spawn_android_pair(&phone.serial, &watch.serial, &options)
+    });
+}
+
+fn spawn_pair_window(
+    shared: Arc<Mutex<Shared>>,
+    ctx: Context,
+    keys: [String; 2],
+    pair_id: String,
+    label: String,
+    spawn: impl FnOnce(Dmb) -> anyhow::Result<Child> + Send + 'static,
+) {
     let Some((start_id, replaced)) = begin_pair_start(&mut shared.lock().unwrap(), keys.clone())
     else {
         return;
@@ -1297,8 +1337,7 @@ pub fn start_pair(
         if !pair_start_still_wanted(&shared.lock().unwrap(), start_id) {
             return;
         }
-        let result =
-            Dmb::resolve().and_then(|dmb| dmb.spawn_pair(&device.serial, &iphone.udid, &options));
+        let result = Dmb::resolve().and_then(spawn);
         let mut state = shared.lock().unwrap();
         // Stop both, pressed while it opened, cleared the start
         let wanted = pair_start_still_wanted(&state, start_id);
@@ -1311,12 +1350,7 @@ pub fn start_pair(
                 state.log("Cancelled side by side");
             }
             Ok(mut child) => {
-                state.log(format!(
-                    "Showing {} and {} side by side (pid {})",
-                    device.name,
-                    iphone.name,
-                    child.id()
-                ));
+                state.log(format!("Showing {label} side by side (pid {})", child.id()));
                 if let Some(out) = child.stdout.take() {
                     spawn_log_pump(shared.clone(), ctx.clone(), Box::new(BufReader::new(out)));
                 }
@@ -1326,7 +1360,7 @@ pub fn start_pair(
                 state.pair = Some(PairMirror {
                     keys,
                     shown: [true, true],
-                    udid: iphone.udid.clone(),
+                    pair_id,
                     child,
                 });
             }
@@ -1366,7 +1400,7 @@ pub fn set_pair_pane(shared: &Arc<Mutex<Shared>>, ctx: &Context, index: usize, v
         stop_pair(shared);
         return;
     }
-    let udid = pair.udid.clone();
+    let pair_id = pair.pair_id.clone();
     // Shown at once; Twin Mirror is told off the UI thread, so a mirror
     // that hangs can't freeze the popover, and a failure puts it back
     pair.shown[index] = visible;
@@ -1385,14 +1419,14 @@ pub fn set_pair_pane(shared: &Arc<Mutex<Shared>>, ctx: &Context, index: usize, v
             .unwrap()
             .pair
             .as_ref()
-            .filter(|pair| pair.udid == udid)
+            .filter(|pair| pair.pair_id == pair_id)
             .map(|pair| pair.shown[index])
         else {
             return;
         };
-        if let Err(error) = Dmb::resolve().and_then(|dmb| dmb.set_pane(&udid, pane, sent)) {
+        if let Err(error) = Dmb::resolve().and_then(|dmb| dmb.set_pane(&pair_id, pane, sent)) {
             let mut state = shared.lock().unwrap();
-            roll_back_pane(&mut state, &udid, index, sent);
+            roll_back_pane(&mut state, &pair_id, index, sent);
             state.log(format!("Twin pane failed: {error:#}"));
             drop(state);
             ctx.request_repaint();
@@ -1402,8 +1436,8 @@ pub fn set_pair_pane(shared: &Arc<Mutex<Shared>>, ctx: &Context, index: usize, v
 
 /// Puts one pane back after Twin Mirror refused `sent`, unless a later
 /// toggle changed it since; the other pane is left as it is
-fn roll_back_pane(state: &mut Shared, udid: &str, index: usize, sent: bool) {
-    if let Some(pair) = state.pair.as_mut().filter(|pair| pair.udid == udid)
+fn roll_back_pane(state: &mut Shared, pair_id: &str, index: usize, sent: bool) {
+    if let Some(pair) = state.pair.as_mut().filter(|pair| pair.pair_id == pair_id)
         && pair.shown[index] == sent
     {
         pair.shown[index] = !sent;
@@ -2570,7 +2604,7 @@ mod tests {
                 keys: ["android".to_string(), "ios:udid".to_string()],
                 // The iPhone pane was hidden, then the Android one too
                 shown: [false, false],
-                udid: "udid".to_string(),
+                pair_id: "udid".to_string(),
                 child,
             }),
             ..Shared::default()
@@ -2694,7 +2728,7 @@ mod tests {
     }
 
     #[test]
-    fn watch_mirror_options_enable_round_frame_and_cap_height() {
+    fn watch_mirror_options_enable_round_frame_and_resolve_device_names() {
         let mut watch = device_info("192.168.1.44:37123", false, true);
         watch.name = "Pixel Watch 3".to_string();
         watch.is_watch = true;
@@ -2702,20 +2736,29 @@ mod tests {
         let defaults = PairOptions {
             height: 1071,
             gap: 12,
-            android_title: "Android".into(),
-            iphone_title: "iPhone".into(),
+            android_title: String::new(),
+            iphone_title: String::new(),
             touch_pointer: true,
             on_top: true,
             round: false,
+            second_round: false,
+            second_scale_permille: None,
         };
-        let watch_opts = effective_mirror_options(&watch, defaults.clone());
+        let watch_opts = effective_mirror_options(&watch, defaults.clone(), "", 400);
         assert!(watch_opts.round);
-        assert_eq!(watch_opts.height, 420);
+        assert_eq!(watch_opts.height, 400);
         assert_eq!(watch_opts.android_title, "Pixel Watch 3");
 
-        let phone = device_info("5C020DLCH0007Q", false, true);
-        let phone_opts = effective_mirror_options(&phone, defaults.clone());
-        assert_eq!(phone_opts, defaults);
+        let custom_watch = effective_mirror_options(&watch, defaults.clone(), "My Watch", 360);
+        assert_eq!(custom_watch.height, 360);
+        assert_eq!(custom_watch.android_title, "My Watch");
+
+        let mut phone = device_info("5C020DLCH0007Q", false, true);
+        phone.name = "Pixel 10 Pro".to_string();
+        let phone_opts = effective_mirror_options(&phone, defaults, "", 400);
+        assert!(!phone_opts.round);
+        assert_eq!(phone_opts.height, 1071);
+        assert_eq!(phone_opts.android_title, "Pixel 10 Pro");
     }
 
     #[test]

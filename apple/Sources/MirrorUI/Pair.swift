@@ -26,7 +26,9 @@ import DMBCore
 
 public struct PairOptions {
     var serial: String?
+    var secondSerial: String?
     var udid: String?
+    var pairID: String?
     var name: String?
     var product = ""
     var height: CGFloat?
@@ -39,6 +41,8 @@ public struct PairOptions {
     var log: String?
     var onTop = false
     var round = false
+    var secondRound = false
+    var secondScale: CGFloat = 1.0
     var androidReplay: String?
     var iphoneReplay: String?
 
@@ -47,7 +51,9 @@ public struct PairOptions {
         while let arg = it.next() {
             switch arg {
             case "--serial": serial = it.next()
+            case "--second-serial": secondSerial = it.next()
             case "--udid": udid = it.next()
+            case "--pair-id": pairID = it.next()
             case "--name": name = it.next()
             case "--product": product = it.next() ?? ""
             case "--height": height = it.next().flatMap { Double($0) }.map { CGFloat($0) }
@@ -59,6 +65,11 @@ public struct PairOptions {
             case "--parent": parent = it.next().flatMap { pid_t($0) }
             case "--on-top": onTop = true
             case "--round": round = true
+            case "--second-round": secondRound = true
+            case "--second-scale":
+                if let value = it.next().flatMap({ Double($0) }), value > 0, value <= 1 {
+                    secondScale = CGFloat(value)
+                }
             case "--log": log = it.next()
             case "--android-replay": androidReplay = it.next()
             case "--iphone-replay": iphoneReplay = it.next()
@@ -69,8 +80,8 @@ public struct PairOptions {
 
     public var isEmpty: Bool { serial == nil && androidReplay == nil }
 
-    /// Whether an iPhone shows beside the Android phone
-    var hasIPhone: Bool { udid != nil || iphoneReplay != nil }
+    /// Whether a second device (iPhone or Wear OS watch) shows beside the Android phone
+    var hasIPhone: Bool { udid != nil || secondSerial != nil || iphoneReplay != nil }
 }
 
 /// Lays out the two phones a gap apart, centered, at one scale: each phone's
@@ -83,6 +94,9 @@ final class PairView: NSView {
     var iphoneAspect: CGFloat = 1260.0 / 2736
     var gap: CGFloat = 12
     var cornerRatio: CGFloat = 0.14
+    /// Optional per-pane corner ratio and relative scale for the right pane (e.g. a round watch)
+    var rightCornerRatio: CGFloat? = nil
+    var rightScale: CGFloat = 1.0
     /// A phone hidden from the pair (`dmb pane`) leaves the window to the other
     var showsAndroid = true
     var showsIPhone = true
@@ -96,17 +110,21 @@ final class PairView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    /// A phone's width and height for a long side of 1
-    private func shape(_ aspect: CGFloat) -> CGSize {
-        aspect > 1 ? CGSize(width: 1, height: 1 / aspect) : CGSize(width: aspect, height: 1)
+    /// A pane's width and height for a long side of `scale`
+    private func shape(_ aspect: CGFloat, scale: CGFloat = 1) -> CGSize {
+        let base = aspect > 1 ? CGSize(width: 1, height: 1 / aspect) : CGSize(width: aspect, height: 1)
+        return CGSize(width: base.width * scale, height: base.height * scale)
     }
 
-    private var shown: [CGFloat] {
-        (showsAndroid ? [androidAspect] : []) + (showsIPhone ? [iphoneAspect] : [])
+    private var shownShapes: [CGSize] {
+        var result: [CGSize] = []
+        if showsAndroid { result.append(shape(androidAspect, scale: 1)) }
+        if showsIPhone { result.append(shape(iphoneAspect, scale: rightScale)) }
+        return result
     }
 
-    private var widths: CGFloat { shown.map { shape($0).width }.reduce(0, +) }
-    private var tallest: CGFloat { shown.map { shape($0).height }.max() ?? 1 }
+    private var widths: CGFloat { shownShapes.map(\.width).reduce(0, +) }
+    private var tallest: CGFloat { shownShapes.map(\.height).max() ?? 1 }
 
     /// The window size for this long side
     func size(forLong long: CGFloat) -> CGSize {
@@ -116,7 +134,7 @@ final class PairView: NSView {
     /// The longest long side that fits this size
     func long(fitting size: CGSize) -> CGFloat {
         guard widths > 0, tallest > 0 else { return 0 }
-        return max(0, min(size.height / tallest, (size.width - gaps) / widths).rounded(.down))
+        return max(0, (min(size.height / tallest, (size.width - gaps) / widths) + 1e-6).rounded(.down))
     }
 
     private var gaps: CGFloat { showsAndroid && showsIPhone ? gap : 0 }
@@ -124,10 +142,10 @@ final class PairView: NSView {
     override func layout() {
         super.layout()
         // Full screen leaves room around the pair; fit and center it, each
-        // phone centered on the window's height
+        // device centered on the window's height
         let long = long(fitting: bounds.size)
-        let a = showsAndroid ? shape(androidAspect) : .zero
-        let i = showsIPhone ? shape(iphoneAspect) : .zero
+        let a = showsAndroid ? shape(androidAspect, scale: 1) : .zero
+        let i = showsIPhone ? shape(iphoneAspect, scale: rightScale) : .zero
         let aSize = CGSize(width: (a.width * long).rounded(), height: (a.height * long).rounded())
         let iSize = CGSize(width: (i.width * long).rounded(), height: (i.height * long).rounded())
         var x = ((bounds.width - (aSize.width + gaps + iSize.width)) / 2).rounded()
@@ -137,9 +155,9 @@ final class PairView: NSView {
         x += aSize.width + gaps
         iphone.frame = NSRect(x: x, y: ((bounds.height - iSize.height) / 2).rounded(), width: iSize.width, height: iSize.height)
         let fullScreen = window?.styleMask.contains(.fullScreen) == true
-        for pane in [android, iphone] {
-            pane.cornerRadius = fullScreen ? 0 : (min(pane.frame.width, pane.frame.height) * cornerRatio).rounded()
-        }
+        android.cornerRadius = fullScreen ? 0 : (min(android.frame.width, android.frame.height) * cornerRatio).rounded()
+        let rightRatio = rightCornerRatio ?? cornerRatio
+        iphone.cornerRadius = fullScreen ? 0 : (min(iphone.frame.width, iphone.frame.height) * rightRatio).rounded()
     }
 }
 
@@ -249,6 +267,7 @@ public final class PairDelegate: NSObject, NSApplicationDelegate {
     private var iphoneSource: FrameSource?
     private var hid: HIDInput?
     private var androidInput: ScrcpyInput?
+    private var secondAndroidInput: ScrcpyInput?
     private var parentWatch: DispatchSourceProcess?
     private var androidSize = CGSize.zero
     private var iphoneSize = CGSize.zero
@@ -279,6 +298,11 @@ public final class PairDelegate: NSObject, NSApplicationDelegate {
             pair.cornerRatio = 0.5
         } else {
             pair.cornerRatio = Screen.cornerRatio(productType: options.product)
+        }
+        pair.rightScale = options.secondScale
+        if options.secondRound {
+            pair.iphoneAspect = 1.0
+            pair.rightCornerRatio = 0.5
         }
         let width = pair.size(forLong: height).width
         window = MirrorWindow(contentRect: NSRect(x: screen.midX - width / 2, y: screen.midY - height / 2,
@@ -320,8 +344,15 @@ public final class PairDelegate: NSObject, NSApplicationDelegate {
         capture = WindowCapture(window: window, sources: { [weak self] in
             guard let self else { return [] }
             var sources: [CapturedPhone] = []
-            if self.pair.showsAndroid { sources.append(CapturedPhone(side: .android, view: self.pair.android, title: self.options.androidTitle)) }
-            if self.pair.showsIPhone { sources.append(CapturedPhone(side: .iphone, view: self.pair.iphone, title: self.options.iphoneTitle)) }
+            if self.pair.showsAndroid {
+                sources.append(CapturedPhone(side: .android, view: self.pair.android, title: self.options.androidTitle,
+                                             scale: 1, cornerRatio: self.options.round ? 0.5 : nil))
+            }
+            if self.pair.showsIPhone {
+                sources.append(CapturedPhone(side: .iphone, view: self.pair.iphone, title: self.options.iphoneTitle,
+                                             scale: self.options.secondScale,
+                                             cornerRatio: self.options.secondRound ? 0.5 : nil))
+            }
             return sources
         }, gapRatio: { [weak self] in
             guard let self else { return 12.0 / 900 }
@@ -340,7 +371,9 @@ public final class PairDelegate: NSObject, NSApplicationDelegate {
     /// start one side without closing the other
     private func listenForPanes() {
         DistributedNotificationCenter.default().addObserver(
-            forName: PaneRequest.name, object: options.udid ?? options.iphoneReplay, queue: .main
+            forName: PaneRequest.name,
+            object: options.pairID ?? options.udid ?? options.secondSerial ?? options.iphoneReplay,
+            queue: .main
         ) { [weak self] note in
             guard let self, let request = PaneRequest(note.userInfo) else { return }
             let side: PairSide = request.pane == .android ? .android : .iphone
@@ -426,6 +459,21 @@ public final class PairDelegate: NSObject, NSApplicationDelegate {
     private func startIPhone() {
         if let replay = options.iphoneReplay {
             run(ReplaySource(urls: [URL(fileURLWithPath: replay)]))
+            return
+        }
+        if let secondSerial = options.secondSerial {
+            guard let adb = ScrcpySession.findADB(), let server = serverPath else {
+                pair.iphone.setStatus("adb or scrcpy-server not found")
+                return
+            }
+            let source = ScrcpySource(serial: secondSerial, adb: adb, server: server)
+            source.onError = { [weak self] in self?.log($0) }
+            pair.iphone.onDecodeError = { [weak self] in self?.log("Second Android video decode failed: \($0)") }
+            let input = ScrcpyInput(source: source)
+            input.onError = { [weak self] in self?.log($0) }
+            pair.iphone.input = input
+            secondAndroidInput = input
+            run(source)
             return
         }
         if let udid = options.udid, let helper = hidHelper {
@@ -530,7 +578,7 @@ public final class PairDelegate: NSObject, NSApplicationDelegate {
     private var activeInput: InputSink? {
         if let active = window.firstResponder as? MirrorView, !active.isHidden { return active.input }
         if pair.showsAndroid { return androidInput }
-        if pair.showsIPhone { return hid }
+        if pair.showsIPhone { return hid ?? secondAndroidInput }
         return androidInput
     }
 

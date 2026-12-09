@@ -78,3 +78,31 @@ import Testing
     #expect(pair.android.cornerRadius == 200)
     #expect(pair.android.layer?.cornerCurve == .circular)
 }
+
+@MainActor @Test func phoneAndWatchSideBySideKeepsWatchScaledAndCircular() {
+    let options = PairOptions(["--serial", "pixel", "--second-serial", "watch", "--second-round", "--second-scale", "0.4"])
+    #expect(options.hasIPhone)
+    #expect(options.secondSerial == "watch")
+    #expect(options.secondRound)
+    #expect(abs(options.secondScale - 0.4) < 0.001)
+
+    let pair = PairView(frame: .zero)
+    pair.showsAndroid = true
+    pair.showsIPhone = true
+    pair.androidAspect = 0.45
+    pair.iphoneAspect = 1.0
+    pair.gap = 12
+    pair.cornerRatio = 0.14
+    pair.rightCornerRatio = 0.5
+    pair.rightScale = 0.4
+
+    let size = pair.size(forLong: 1000)
+    #expect(size == CGSize(width: 862, height: 1000))
+    pair.frame = NSRect(origin: .zero, size: size)
+    pair.layoutSubtreeIfNeeded()
+    #expect(pair.android.frame.size == CGSize(width: 450, height: 1000))
+    #expect(pair.iphone.frame.size == CGSize(width: 400, height: 400))
+    #expect(pair.iphone.frame.midY == pair.android.frame.midY)
+    #expect(pair.android.layer?.cornerCurve == .continuous)
+    #expect(pair.iphone.layer?.cornerCurve == .circular)
+}

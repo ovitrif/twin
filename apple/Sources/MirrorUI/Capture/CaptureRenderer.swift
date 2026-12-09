@@ -11,6 +11,10 @@ struct CapturePane {
     /// to draw it (1 while pressed, fading after release)
     var touch: CGPoint?
     var touchStrength: CGFloat = 0
+    /// Relative long-side scale (1 for phones, smaller for a watch beside a phone)
+    var scale: CGFloat = 1
+    /// Optional per-pane corner rounding override (e.g. 0.5 for a round watch)
+    var cornerRatio: CGFloat? = nil
 }
 
 /// Composes panes into one image the way the window shows them
@@ -34,7 +38,9 @@ final class CaptureRenderer {
     /// the result's extent starts at zero
     func compose(_ panes: [CapturePane], style: Style) -> CIImage? {
         guard !panes.isEmpty else { return nil }
-        let layout = CaptureLayout.make(screens: panes.map { $0.image.extent.size }, gapRatio: style.gapRatio)
+        let layout = CaptureLayout.make(screens: panes.map { $0.image.extent.size },
+                                        scales: panes.map(\.scale),
+                                        gapRatio: style.gapRatio)
         return compose(panes, layout: layout, style: style)
     }
 
@@ -62,7 +68,8 @@ final class CaptureRenderer {
                     .cropped(to: rect)
                     .composited(over: image)
             }
-            let radius = (min(rect.width, rect.height) * style.cornerRatio).rounded()
+            let cornerRatio = pane.cornerRatio ?? style.cornerRatio
+            let radius = (min(rect.width, rect.height) * cornerRatio).rounded()
             let shape = Self.roundedRect(rect, radius: radius)
             if radius > 0 {
                 let mask = CIFilter.blendWithMask()

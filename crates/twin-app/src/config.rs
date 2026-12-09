@@ -17,19 +17,26 @@ pub enum ThemeMode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Android phone mirror title; empty uses the connected device's name.
     pub window_title: String,
-    /// The iPhone mirror's window title.
+    /// Wear OS watch mirror title; empty uses the connected watch's name.
+    pub watch_title: String,
+    /// The iPhone mirror's window title; empty uses the connected iPhone's name.
     pub iphone_title: String,
     pub window_width: u32,
     pub window_height: u32,
+    /// Watch mirror height in points (0 scales proportionally from phone height).
+    pub watch_height: u32,
     pub always_on_top: bool,
     /// Launch scrcpy as a borderless (plain) window with no title bar.
     pub borderless: bool,
     /// Auto-start mirroring when a physical phone connects (never emulators).
     pub auto_mirror: bool,
-    /// Mirroring a physical phone with an iPhone also on USB opens both in
+    /// Mirroring a physical phone with an iPhone (or watch) opens both in
     /// one window, `gap` points apart.
     pub side_by_side: bool,
+    /// Include a connected Wear OS watch in Side by side with the Android phone.
+    pub watch_side_by_side: bool,
     pub gap: u32,
     /// A round touch pointer over the phones instead of macOS's.
     pub touch_pointer: bool,
@@ -52,14 +59,17 @@ impl Default for Settings {
         let defaults = ScrcpyOptions::default();
 
         Self {
-            window_title: defaults.window_title,
-            iphone_title: "iPhone".to_string(),
+            window_title: String::new(),
+            watch_title: String::new(),
+            iphone_title: String::new(),
             window_width: defaults.window_width,
             window_height: defaults.window_height,
+            watch_height: 400,
             always_on_top: true,
             borderless: true,
             auto_mirror: false,
             side_by_side: false,
+            watch_side_by_side: true,
             gap: 12,
             touch_pointer: true,
             theme: ThemeMode::Auto,
@@ -71,7 +81,41 @@ impl Default for Settings {
     }
 }
 
+/// Uses the custom setting title when non-empty, otherwise the device's own name.
+pub fn resolved_title(configured: &str, device_name: &str) -> String {
+    let configured = configured.trim();
+    if configured.is_empty() {
+        device_name.to_string()
+    } else {
+        configured.to_string()
+    }
+}
+
 impl Settings {
+    pub fn effective_watch_height(&self) -> u32 {
+        if self.watch_height > 0 {
+            self.watch_height
+        } else {
+            let phone_height = if self.window_height > 0 {
+                self.window_height
+            } else {
+                980
+            };
+            ((phone_height as f32 * 0.4).round() as u32).clamp(320, 440)
+        }
+    }
+
+    /// Relative long-side scale of the watch inside a Phone + Watch Side by side window.
+    pub fn watch_pair_scale_permille(&self) -> u16 {
+        let phone_height = if self.window_height > 0 {
+            self.window_height
+        } else {
+            980
+        };
+        let ratio = (self.effective_watch_height() as f32 / phone_height as f32).clamp(0.25, 0.75);
+        (ratio * 1000.0).round() as u16
+    }
+
     pub fn pair_options(&self) -> PairOptions {
         PairOptions {
             height: self.window_height,
@@ -81,6 +125,22 @@ impl Settings {
             touch_pointer: self.touch_pointer,
             on_top: self.always_on_top,
             round: false,
+            second_round: false,
+            second_scale_permille: None,
+        }
+    }
+
+    pub fn watch_pair_options(&self) -> PairOptions {
+        PairOptions {
+            height: self.window_height,
+            gap: self.gap,
+            android_title: self.window_title.clone(),
+            iphone_title: self.watch_title.clone(),
+            touch_pointer: self.touch_pointer,
+            on_top: self.always_on_top,
+            round: false,
+            second_round: true,
+            second_scale_permille: Some(self.watch_pair_scale_permille()),
         }
     }
 
@@ -101,9 +161,13 @@ impl Settings {
             .and_then(|path| fs::read_to_string(path).ok())
             .and_then(|raw| toml::from_str(&raw).ok())
             .unwrap_or_default();
-        // 2.1.0 saved its default title, a phone's model, as the Android title
-        if settings.window_title == "Pixel 10 Pro" {
-            settings.window_title = ScrcpyOptions::default().window_title;
+        // Older versions saved fixed defaults ("Pixel 10 Pro", "Android", "iPhone");
+        // empty now uses each device's connected name.
+        if matches!(settings.window_title.as_str(), "Pixel 10 Pro" | "Android") {
+            settings.window_title.clear();
+        }
+        if settings.iphone_title == "iPhone" {
+            settings.iphone_title.clear();
         }
         settings
     }
@@ -196,5 +260,20 @@ auto_mirror = false
 
         let raw = toml::to_string(&settings).expect("settings serialize");
         assert!(raw.contains("theme = \"day\""));
+    }
+
+    #[test]
+    fn empty_titles_resolve_to_connected_device_name_and_watch_scale_follows_heights() {
+        assert_eq!(resolved_title("", "Pixel Watch 3"), "Pixel Watch 3");
+        assert_eq!(resolved_title("   ", "Pixel 10 Pro"), "Pixel 10 Pro");
+        assert_eq!(resolved_title("Work Phone", "Pixel 10 Pro"), "Work Phone");
+
+        let settings = Settings {
+            window_height: 980,
+            watch_height: 400,
+            ..Settings::default()
+        };
+        assert_eq!(settings.watch_pair_scale_permille(), 408);
+        assert!(settings.watch_side_by_side);
     }
 }

@@ -92,7 +92,7 @@ func makeWaitSession(_ wait: Bool) -> MirrorWaitSession {
 }
 
 func devices(_ args: [String]) {
-    var udid: String?, serial: String?
+    var udid: String?, serial: String?, secondSerial: String?
     var wait = false
     var passthrough: [String] = []
     var it = args.makeIterator()
@@ -100,18 +100,31 @@ func devices(_ args: [String]) {
         switch arg {
         case "--udid": udid = it.next()
         case "--serial": serial = it.next()
+        case "--second-serial": secondSerial = it.next()
         case "--wait": wait = true
         default: passthrough.append(arg)
         }
     }
     let session = makeWaitSession(wait)
     guard let serial else { fail("devices needs --serial, the Android phone's adb serial") }
+    guard let binary = twinBinary() else { fail("Twin Mirror not found; reinstall Twin") }
+    if let secondSerial {
+        if session.isTerminated { return }
+        try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
+        var arguments = ["--serial", serial, "--second-serial", secondSerial, "--pair-id", secondSerial,
+                         "--log", stateDir.appendingPathComponent("devices.log").path] + passthrough
+        if wait { arguments += ["--parent", "\(getpid())"] }
+        let pid: pid_t
+        do { pid = try launch(binary, arguments) } catch { fail("cannot start Twin: \(error.localizedDescription)") }
+        print("Showing \(serial) and \(secondSerial)")
+        if wait { session.wait(for: pid) }
+        return
+    }
     let phones: [Device]
     do { phones = try Devices.list().filter(\.wired) } catch { fail("\(error)") }
     guard let iphone = udid.map({ u in phones.first { $0.udid == u } }) ?? phones.first else {
         fail("no iPhone on USB; plug one in and tap Trust on it")
     }
-    guard let binary = twinBinary() else { fail("Twin Mirror not found; reinstall Twin") }
     if session.isTerminated { return }
     try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
     var arguments = ["--serial", serial, "--udid", iphone.udid, "--name", iphone.name, "--product", iphone.productType,

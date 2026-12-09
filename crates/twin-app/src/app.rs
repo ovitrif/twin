@@ -284,6 +284,7 @@ pub struct App {
     shared: Arc<Mutex<Shared>>,
     settings: Settings,
     height_text: String,
+    watch_height_text: String,
     gap_text: String,
     screen: Screen,
     animations: AnimationState,
@@ -408,11 +409,13 @@ impl App {
 
         let settings_detached = settings.detached && !headless;
         let height_text = settings.window_height.to_string();
+        let watch_height_text = settings.watch_height.to_string();
         let gap_text = settings.gap.to_string();
         Ok(Self {
             shared,
             settings,
             height_text,
+            watch_height_text,
             gap_text,
             screen: Screen::Devices,
             animations: AnimationState::new(appearance),
@@ -939,6 +942,11 @@ impl App {
                 &mut self.settings.window_height,
                 HEIGHT_RANGE,
             ),
+            (
+                &mut self.watch_height_text,
+                &mut self.settings.watch_height,
+                WATCH_HEIGHT_RANGE,
+            ),
             (&mut self.gap_text, &mut self.settings.gap, GAP_RANGE),
         ] {
             if let Some(parsed) = parse_points(text, range) {
@@ -1007,6 +1015,7 @@ impl App {
         let actions = plan_auto_mirrors(
             &snapshot,
             self.settings.side_by_side,
+            self.settings.watch_side_by_side,
             &mirroring,
             pair_active,
             &mut self.auto_mirrored,
@@ -1020,12 +1029,21 @@ impl App {
                     iphone,
                     self.settings.pair_options(),
                 ),
+                AutoMirrorAction::WatchPair { android, watch } => backend::start_watch_pair(
+                    self.shared.clone(),
+                    ctx.clone(),
+                    android,
+                    watch,
+                    self.settings.watch_pair_options(),
+                ),
                 AutoMirrorAction::Android(device) => backend::start_mirror(
                     self.shared.clone(),
                     ctx.clone(),
                     device,
                     self.settings.scrcpy_options(),
                     self.settings.pair_options(),
+                    &self.settings.watch_title,
+                    self.settings.effective_watch_height(),
                 ),
                 AutoMirrorAction::Iphone(iphone) => backend::start_iphone_mirror(
                     self.shared.clone(),
@@ -1196,8 +1214,9 @@ fn escape_action(popover_open: bool, text_focused: bool, dialog_open: bool) -> E
     }
 }
 
-/// Mirror window heights and the gap between paired phones, in points
+/// Mirror window heights and the gap between paired screens, in points
 const HEIGHT_RANGE: std::ops::RangeInclusive<u32> = 200..=4000;
+const WATCH_HEIGHT_RANGE: std::ops::RangeInclusive<u32> = 200..=1000;
 const GAP_RANGE: std::ops::RangeInclusive<u32> = 0..=200;
 
 /// A whole number of points in `range`, as typed in a Settings field
@@ -1216,21 +1235,60 @@ fn popover_sized(inner: Option<Rect>) -> bool {
     })
 }
 
-/// The first ready physical Android phone and the first iPhone shown as one
-/// Side by side unit.
+#[derive(Debug, Clone, Copy)]
+enum SideBySidePair<'a> {
+    PhoneAndIphone(&'a backend::DeviceInfo, &'a twin_core::dmb::Iphone),
+    PhoneAndWatch(&'a backend::DeviceInfo, &'a backend::DeviceInfo),
+}
+
+impl<'a> SideBySidePair<'a> {
+    fn left_key(&self) -> &'a str {
+        match self {
+            Self::PhoneAndIphone(android, _) | Self::PhoneAndWatch(android, _) => {
+                android.mirror_key.as_str()
+            }
+        }
+    }
+
+    fn right_android_key(&self) -> Option<&'a str> {
+        match self {
+            Self::PhoneAndWatch(_, watch) => Some(watch.mirror_key.as_str()),
+            Self::PhoneAndIphone(_, _) => None,
+        }
+    }
+
+    fn includes_iphone(&self) -> bool {
+        matches!(self, Self::PhoneAndIphone(_, _))
+    }
+}
+
+/// The first ready physical Android phone paired with the first iPhone, or
+/// (when no iPhone is connected and `watch_side_by_side` is enabled) with the
+/// first ready Wear OS watch.
 fn side_by_side_pair(
     snapshot: &backend::Snapshot,
     side_by_side: bool,
-) -> Option<(&backend::DeviceInfo, &twin_core::dmb::Iphone)> {
-    side_by_side
-        .then(|| {
-            let android = snapshot
-                .devices
-                .iter()
-                .find(|device| device.ready && !device.is_emulator && !device.is_watch)?;
-            Some((android, snapshot.iphones.first()?))
-        })
-        .flatten()
+    watch_side_by_side: bool,
+) -> Option<SideBySidePair<'_>> {
+    if !side_by_side {
+        return None;
+    }
+    let android = snapshot
+        .devices
+        .iter()
+        .find(|device| device.ready && !device.is_emulator && !device.is_watch)?;
+    if let Some(iphone) = snapshot.iphones.first() {
+        return Some(SideBySidePair::PhoneAndIphone(android, iphone));
+    }
+    if watch_side_by_side
+        && let Some(watch) = snapshot
+            .devices
+            .iter()
+            .find(|device| device.ready && !device.is_emulator && device.is_watch)
+    {
+        return Some(SideBySidePair::PhoneAndWatch(android, watch));
+    }
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1239,15 +1297,20 @@ enum AutoMirrorAction {
         android: backend::DeviceInfo,
         iphone: twin_core::dmb::Iphone,
     },
+    WatchPair {
+        android: backend::DeviceInfo,
+        watch: backend::DeviceInfo,
+    },
     Android(backend::DeviceInfo),
     Iphone(twin_core::dmb::Iphone),
 }
 
-/// Decides which mirrors to auto-start for newly connected Android phones and
-/// iPhones, forgetting disconnected phones so a later reconnect re-mirrors.
+/// Decides which mirrors to auto-start for newly connected Android phones,
+/// watches and iPhones, forgetting disconnected devices so a later reconnect re-mirrors.
 fn plan_auto_mirrors(
     snapshot: &backend::Snapshot,
     side_by_side: bool,
+    watch_side_by_side: bool,
     mirroring: &HashSet<String>,
     pair_active: bool,
     auto_mirrored: &mut HashSet<String>,
@@ -1258,7 +1321,7 @@ fn plan_auto_mirrors(
         .collect::<HashSet<_>>();
     present.extend(snapshot.iphones.iter().map(backend::iphone_mirror_key));
     auto_mirrored.retain(|key| present.contains(key));
-    // Remember phones already mirroring when Mirror when connected is enabled,
+    // Remember devices already mirroring when Mirror when connected is enabled,
     // so manually closing them later does not immediately reopen them
     for key in mirroring {
         if present.contains(key) {
@@ -1269,26 +1332,51 @@ fn plan_auto_mirrors(
     let mut actions = Vec::new();
     let mut paired_keys: Option<(String, String)> = None;
 
-    if let Some((android, iphone)) = side_by_side_pair(snapshot, side_by_side)
+    if let Some(pair) = side_by_side_pair(snapshot, side_by_side, watch_side_by_side)
         && !pair_active
         && snapshot.mirror.available
     {
-        let android_key = &android.mirror_key;
-        let iphone_key = backend::iphone_mirror_key(iphone);
-        let android_mirroring = mirroring.contains(android_key);
-        let iphone_mirroring = mirroring.contains(&iphone_key);
-        let android_new = !android_mirroring && !auto_mirrored.contains(android_key);
-        let iphone_new = !iphone_mirroring && !auto_mirrored.contains(&iphone_key);
+        match pair {
+            SideBySidePair::PhoneAndIphone(android, iphone) => {
+                let android_key = &android.mirror_key;
+                let iphone_key = backend::iphone_mirror_key(iphone);
+                let android_mirroring = mirroring.contains(android_key);
+                let iphone_mirroring = mirroring.contains(&iphone_key);
+                let android_new = !android_mirroring && !auto_mirrored.contains(android_key);
+                let iphone_new = !iphone_mirroring && !auto_mirrored.contains(&iphone_key);
 
-        let both_active = (android_mirroring || android_new) && (iphone_mirroring || iphone_new);
-        if both_active && (android_new || iphone_new) {
-            auto_mirrored.insert(android_key.clone());
-            auto_mirrored.insert(iphone_key.clone());
-            paired_keys = Some((android_key.clone(), iphone_key));
-            actions.push(AutoMirrorAction::Pair {
-                android: android.clone(),
-                iphone: iphone.clone(),
-            });
+                let both_active =
+                    (android_mirroring || android_new) && (iphone_mirroring || iphone_new);
+                if both_active && (android_new || iphone_new) {
+                    auto_mirrored.insert(android_key.clone());
+                    auto_mirrored.insert(iphone_key.clone());
+                    paired_keys = Some((android_key.clone(), iphone_key));
+                    actions.push(AutoMirrorAction::Pair {
+                        android: android.clone(),
+                        iphone: iphone.clone(),
+                    });
+                }
+            }
+            SideBySidePair::PhoneAndWatch(android, watch) => {
+                let android_key = &android.mirror_key;
+                let watch_key = &watch.mirror_key;
+                let android_mirroring = mirroring.contains(android_key);
+                let watch_mirroring = mirroring.contains(watch_key);
+                let android_new = !android_mirroring && !auto_mirrored.contains(android_key);
+                let watch_new = !watch_mirroring && !auto_mirrored.contains(watch_key);
+
+                let both_active =
+                    (android_mirroring || android_new) && (watch_mirroring || watch_new);
+                if both_active && (android_new || watch_new) {
+                    auto_mirrored.insert(android_key.clone());
+                    auto_mirrored.insert(watch_key.clone());
+                    paired_keys = Some((android_key.clone(), watch_key.clone()));
+                    actions.push(AutoMirrorAction::WatchPair {
+                        android: android.clone(),
+                        watch: watch.clone(),
+                    });
+                }
+            }
         }
     }
 
@@ -1296,9 +1384,9 @@ fn plan_auto_mirrors(
         for device in &snapshot.devices {
             if !device.ready
                 || device.is_emulator
-                || paired_keys
-                    .as_ref()
-                    .is_some_and(|(android, _)| android == &device.mirror_key)
+                || paired_keys.as_ref().is_some_and(|(left, right)| {
+                    left == &device.mirror_key || right == &device.mirror_key
+                })
                 || mirroring.contains(&device.mirror_key)
             {
                 continue;
@@ -2067,9 +2155,9 @@ fn setting_row(ui: &mut Ui, label: &str, divider: bool, control: impl FnOnce(&mu
     );
 }
 
-/// A one-line text field, right-aligned, with an optional unit inside it;
+/// A one-line text field, with an optional unit inside it or placeholder hint;
 /// returns whether an edit just ended
-fn field(ui: &mut Ui, id: &str, value: &mut String, width: f32, unit: &str) -> bool {
+fn field(ui: &mut Ui, id: &str, value: &mut String, width: f32, unit: &str, hint: &str) -> bool {
     // The whole field takes a click, not only its text
     // Not a Tab stop of its own: the text inside is
     let (rect, frame) = ui.allocate_exact_size(vec2(width, 28.0), Sense::CLICK);
@@ -2081,21 +2169,22 @@ fn field(ui: &mut Ui, id: &str, value: &mut String, width: f32, unit: &str) -> b
     let background = ui.painter().add(egui::Shape::Noop);
     let output = ui
         .scope_builder(egui::UiBuilder::new().max_rect(edit), |ui| {
-            ui.add_sized(
-                edit.size(),
-                TextEdit::singleline(value)
-                    .id_salt(id)
-                    .frame(Frame::NONE)
-                    .font(kit::font(13.0, theme::MEDIUM))
-                    .text_color(theme::text_strong())
-                    .horizontal_align(if unit.is_empty() {
-                        Align::Min
-                    } else {
-                        Align::Max
-                    })
-                    .vertical_align(Align::Center)
-                    .margin(Margin::ZERO),
-            )
+            let mut text_edit = TextEdit::singleline(value)
+                .id_salt(id)
+                .frame(Frame::NONE)
+                .font(kit::font(13.0, theme::MEDIUM))
+                .text_color(theme::text_strong())
+                .horizontal_align(if unit.is_empty() {
+                    Align::Min
+                } else {
+                    Align::Max
+                })
+                .vertical_align(Align::Center)
+                .margin(Margin::ZERO);
+            if !hint.is_empty() {
+                text_edit = text_edit.hint_text(regular(hint, 12.5, theme::text_soft()));
+            }
+            ui.add_sized(edit.size(), text_edit)
         })
         .inner;
     if frame.clicked() {
@@ -2175,8 +2264,8 @@ fn pair_input_field(
     (output.changed(), submitted)
 }
 
-/// A tool Twin uses: Ready, its warning, or a button that opens `get` (an
-/// App Store or download page, or the app to open once)
+/// A tool Twin uses: a green or gray checkbox and label on the left, and its
+/// tool name (muted) or install/open action on the right.
 fn tool_row(
     ui: &mut Ui,
     name: &str,
@@ -2191,39 +2280,36 @@ fn tool_row(
     let (rect, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), kit::SETTING_ROW), Sense::hover());
     let painter = ui.painter();
-    let name_galley = painter.layout_no_wrap(
-        name.to_owned(),
-        kit::regular_font(13.0),
-        theme::text_bright(),
-    );
-    let name_width = name_galley.size().x;
-    painter.galley(
-        egui::pos2(
-            rect.left() + kit::ROW_LEFT,
-            rect.center().y - name_galley.size().y / 2.0,
-        ),
-        name_galley,
-        theme::text_bright(),
+    let ready = info.is_some_and(|tool| tool.available && tool.warnings.is_empty());
+    let check_glyph = if ready { ph::CHECK_SQUARE } else { ph::SQUARE };
+    let check_color = if ready {
+        theme::green()
+    } else {
+        theme::icon_muted()
+    };
+    let check_pos = egui::pos2(rect.left() + kit::ROW_LEFT + 7.5, rect.center().y);
+    painter.text(
+        check_pos,
+        egui::Align2::CENTER_CENTER,
+        check_glyph,
+        theme::icon_font(15.0),
+        check_color,
     );
     painter.text(
-        egui::pos2(
-            rect.left() + kit::ROW_LEFT + name_width + 8.0,
-            rect.center().y,
-        ),
+        egui::pos2(rect.left() + kit::ROW_LEFT + 23.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        format!("· {tool_name}"),
+        name,
         kit::regular_font(13.0),
-        theme::heading(),
+        theme::text_bright(),
     );
-    let ready = info.is_some_and(|tool| tool.available && tool.warnings.is_empty());
     let right = egui::pos2(rect.right() - kit::ROW_LEFT, rect.center().y);
     if ready {
         painter.text(
             right,
             egui::Align2::RIGHT_CENTER,
-            "Ready",
-            kit::font(12.0, theme::MEDIUM),
-            theme::green(),
+            tool_name,
+            kit::regular_font(13.0),
+            theme::heading(),
         );
     } else if info.is_some() {
         let (label, target) = get;
@@ -3254,34 +3340,32 @@ impl App {
         let pending_avd_delete = &mut self.pending_avd_delete;
         chrome_scroll(ui, "devices-scroll", fade, false, |ui| {
             // Side by side: the first ready Android phone and the first
-            // iPhone open together, so they show as one unit with one button
-            let pair = side_by_side_pair(&snapshot, settings.side_by_side);
-            let paired_android = pair.map(|(android, _)| android.mirror_key.as_str());
+            // iPhone (or Wear OS watch when enabled) open together as one unit
+            let pair = side_by_side_pair(
+                &snapshot,
+                settings.side_by_side,
+                settings.watch_side_by_side,
+            );
+            let paired_left = pair.map(|pair| pair.left_key());
+            let paired_right_android = pair.and_then(|pair| pair.right_android_key());
             let androids: Vec<_> = snapshot
                 .devices
                 .iter()
                 .filter(|device| {
-                    !device.is_emulator && Some(device.mirror_key.as_str()) != paired_android
+                    !device.is_emulator
+                        && Some(device.mirror_key.as_str()) != paired_left
+                        && Some(device.mirror_key.as_str()) != paired_right_android
                 })
                 .collect();
             let iphones: Vec<_> = snapshot
                 .iphones
                 .iter()
-                .skip(usize::from(pair.is_some()))
+                .skip(usize::from(pair.is_some_and(|pair| pair.includes_iphone())))
                 .collect();
 
             kit::heading(ui, "Physical", theme::heading());
             kit::card(ui, |ui| {
-                if let Some((android, iphone)) = pair {
-                    let iphone_key = backend::iphone_mirror_key(iphone);
-                    // Each phone is in the open pair on its own: the pair
-                    // can hold this Android with another iPhone, or neither
-                    let android_paired = pair_keys.contains(&android.mirror_key);
-                    let iphone_paired = pair_keys.contains(&iphone_key);
-                    let android_mirroring = mirrors.contains(&android.mirror_key);
-                    let iphone_mirroring = mirrors.contains(&iphone_key);
-                    // Side by side is active only when a real pair window is open
-                    // or opening, never when phones are mirroring in solo windows
+                if let Some(pair) = pair {
                     let pair_active = !pair_keys.is_empty();
                     let both = if pair_active {
                         kit::ButtonLook::Active
@@ -3304,98 +3388,201 @@ impl App {
                             "Mirror both side by side"
                         },
                     );
-                    // Any open pair closes, even one whose phones now sort differently
                     if clicked {
                         match pair_header_action(pair_active) {
                             PairHeaderAction::StopPair => backend::stop_pair(shared),
-                            PairHeaderAction::StartPair => backend::start_pair(
-                                shared.clone(),
-                                ctx.clone(),
-                                android.clone(),
-                                iphone.clone(),
-                                settings.pair_options(),
-                            ),
+                            PairHeaderAction::StartPair => match pair {
+                                SideBySidePair::PhoneAndIphone(android, iphone) => {
+                                    backend::start_pair(
+                                        shared.clone(),
+                                        ctx.clone(),
+                                        android.clone(),
+                                        iphone.clone(),
+                                        settings.pair_options(),
+                                    )
+                                }
+                                SideBySidePair::PhoneAndWatch(android, watch) => {
+                                    backend::start_watch_pair(
+                                        shared.clone(),
+                                        ctx.clone(),
+                                        android.clone(),
+                                        watch.clone(),
+                                        settings.watch_pair_options(),
+                                    )
+                                }
+                            },
                         }
                     }
                     kit::row_divider(ui);
-                    phones_block(ui, |ui| {
-                        // In an open pair, a phone's button hides or shows
-                        // its side of the window; when only the other phone is
-                        // mirroring solo, Play promotes both into Side by side
-                        let android_action = pair_phone_action(
-                            android_paired,
-                            android_mirroring,
-                            iphone_mirroring,
-                            pair_active,
-                            scrcpy_ok,
-                        );
-                        if android_phone_row(
-                            ui,
-                            android,
-                            android_mirroring,
-                            scrcpy_ok,
-                            android_paired || android_action == PairPhoneAction::PromoteToPair,
-                        ) {
-                            match android_action {
-                                PairPhoneAction::TogglePairPane { show } => {
-                                    backend::set_pair_pane(shared, ctx, 0, show);
+                    phones_block(ui, |ui| match pair {
+                        SideBySidePair::PhoneAndIphone(android, iphone) => {
+                            let iphone_key = backend::iphone_mirror_key(iphone);
+                            let android_paired = pair_keys.contains(&android.mirror_key);
+                            let iphone_paired = pair_keys.contains(&iphone_key);
+                            let android_mirroring = mirrors.contains(&android.mirror_key);
+                            let iphone_mirroring = mirrors.contains(&iphone_key);
+                            let android_action = pair_phone_action(
+                                android_paired,
+                                android_mirroring,
+                                iphone_mirroring,
+                                pair_active,
+                                scrcpy_ok,
+                            );
+                            if android_phone_row(
+                                ui,
+                                android,
+                                android_mirroring,
+                                scrcpy_ok,
+                                android_paired || android_action == PairPhoneAction::PromoteToPair,
+                            ) {
+                                match android_action {
+                                    PairPhoneAction::TogglePairPane { show } => {
+                                        backend::set_pair_pane(shared, ctx, 0, show);
+                                    }
+                                    PairPhoneAction::StopSolo => {
+                                        backend::stop_mirror(shared, &android.mirror_key);
+                                    }
+                                    PairPhoneAction::PromoteToPair => backend::start_pair(
+                                        shared.clone(),
+                                        ctx.clone(),
+                                        android.clone(),
+                                        iphone.clone(),
+                                        settings.pair_options(),
+                                    ),
+                                    PairPhoneAction::StartSolo => backend::start_mirror(
+                                        shared.clone(),
+                                        ctx.clone(),
+                                        android.clone(),
+                                        settings.scrcpy_options(),
+                                        settings.pair_options(),
+                                        &settings.watch_title,
+                                        settings.effective_watch_height(),
+                                    ),
                                 }
-                                PairPhoneAction::StopSolo => {
-                                    backend::stop_mirror(shared, &android.mirror_key);
+                            }
+                            ui.add_space(16.0);
+                            let iphone_action = pair_phone_action(
+                                iphone_paired,
+                                iphone_mirroring,
+                                android_mirroring,
+                                pair_active,
+                                scrcpy_ok,
+                            );
+                            if iphone_phone_row(
+                                ui,
+                                iphone,
+                                iphone_mirroring,
+                                iphone_paired || iphone_action == PairPhoneAction::PromoteToPair,
+                            ) {
+                                match iphone_action {
+                                    PairPhoneAction::TogglePairPane { show } => {
+                                        backend::set_pair_pane(shared, ctx, 1, show);
+                                    }
+                                    PairPhoneAction::StopSolo => {
+                                        backend::stop_mirror(shared, &iphone_key);
+                                    }
+                                    PairPhoneAction::PromoteToPair => backend::start_pair(
+                                        shared.clone(),
+                                        ctx.clone(),
+                                        android.clone(),
+                                        iphone.clone(),
+                                        settings.pair_options(),
+                                    ),
+                                    PairPhoneAction::StartSolo => backend::start_iphone_mirror(
+                                        shared.clone(),
+                                        ctx.clone(),
+                                        iphone.clone(),
+                                        settings.window_height,
+                                        &settings.iphone_title,
+                                        settings.touch_pointer,
+                                        settings.always_on_top,
+                                    ),
                                 }
-                                PairPhoneAction::PromoteToPair => backend::start_pair(
-                                    shared.clone(),
-                                    ctx.clone(),
-                                    android.clone(),
-                                    iphone.clone(),
-                                    settings.pair_options(),
-                                ),
-                                PairPhoneAction::StartSolo => backend::start_mirror(
-                                    shared.clone(),
-                                    ctx.clone(),
-                                    android.clone(),
-                                    settings.scrcpy_options(),
-                                    settings.pair_options(),
-                                ),
                             }
                         }
-                        ui.add_space(16.0);
-                        let iphone_action = pair_phone_action(
-                            iphone_paired,
-                            iphone_mirroring,
-                            android_mirroring,
-                            pair_active,
-                            scrcpy_ok,
-                        );
-                        if iphone_phone_row(
-                            ui,
-                            iphone,
-                            iphone_mirroring,
-                            iphone_paired || iphone_action == PairPhoneAction::PromoteToPair,
-                        ) {
-                            match iphone_action {
-                                PairPhoneAction::TogglePairPane { show } => {
-                                    backend::set_pair_pane(shared, ctx, 1, show);
+                        SideBySidePair::PhoneAndWatch(android, watch) => {
+                            let android_paired = pair_keys.contains(&android.mirror_key);
+                            let watch_paired = pair_keys.contains(&watch.mirror_key);
+                            let android_mirroring = mirrors.contains(&android.mirror_key);
+                            let watch_mirroring = mirrors.contains(&watch.mirror_key);
+                            let android_action = pair_phone_action(
+                                android_paired,
+                                android_mirroring,
+                                watch_mirroring,
+                                pair_active,
+                                scrcpy_ok,
+                            );
+                            if android_phone_row(
+                                ui,
+                                android,
+                                android_mirroring,
+                                scrcpy_ok,
+                                android_paired || android_action == PairPhoneAction::PromoteToPair,
+                            ) {
+                                match android_action {
+                                    PairPhoneAction::TogglePairPane { show } => {
+                                        backend::set_pair_pane(shared, ctx, 0, show);
+                                    }
+                                    PairPhoneAction::StopSolo => {
+                                        backend::stop_mirror(shared, &android.mirror_key);
+                                    }
+                                    PairPhoneAction::PromoteToPair => backend::start_watch_pair(
+                                        shared.clone(),
+                                        ctx.clone(),
+                                        android.clone(),
+                                        watch.clone(),
+                                        settings.watch_pair_options(),
+                                    ),
+                                    PairPhoneAction::StartSolo => backend::start_mirror(
+                                        shared.clone(),
+                                        ctx.clone(),
+                                        android.clone(),
+                                        settings.scrcpy_options(),
+                                        settings.pair_options(),
+                                        &settings.watch_title,
+                                        settings.effective_watch_height(),
+                                    ),
                                 }
-                                PairPhoneAction::StopSolo => {
-                                    backend::stop_mirror(shared, &iphone_key);
+                            }
+                            ui.add_space(16.0);
+                            let watch_action = pair_phone_action(
+                                watch_paired,
+                                watch_mirroring,
+                                android_mirroring,
+                                pair_active,
+                                scrcpy_ok,
+                            );
+                            if android_phone_row(
+                                ui,
+                                watch,
+                                watch_mirroring,
+                                scrcpy_ok,
+                                watch_paired || watch_action == PairPhoneAction::PromoteToPair,
+                            ) {
+                                match watch_action {
+                                    PairPhoneAction::TogglePairPane { show } => {
+                                        backend::set_pair_pane(shared, ctx, 1, show);
+                                    }
+                                    PairPhoneAction::StopSolo => {
+                                        backend::stop_mirror(shared, &watch.mirror_key);
+                                    }
+                                    PairPhoneAction::PromoteToPair => backend::start_watch_pair(
+                                        shared.clone(),
+                                        ctx.clone(),
+                                        android.clone(),
+                                        watch.clone(),
+                                        settings.watch_pair_options(),
+                                    ),
+                                    PairPhoneAction::StartSolo => backend::start_mirror(
+                                        shared.clone(),
+                                        ctx.clone(),
+                                        watch.clone(),
+                                        settings.scrcpy_options(),
+                                        settings.pair_options(),
+                                        &settings.watch_title,
+                                        settings.effective_watch_height(),
+                                    ),
                                 }
-                                PairPhoneAction::PromoteToPair => backend::start_pair(
-                                    shared.clone(),
-                                    ctx.clone(),
-                                    android.clone(),
-                                    iphone.clone(),
-                                    settings.pair_options(),
-                                ),
-                                PairPhoneAction::StartSolo => backend::start_iphone_mirror(
-                                    shared.clone(),
-                                    ctx.clone(),
-                                    iphone.clone(),
-                                    settings.window_height,
-                                    &settings.iphone_title,
-                                    settings.touch_pointer,
-                                    settings.always_on_top,
-                                ),
                             }
                         }
                     });
@@ -3424,6 +3611,8 @@ impl App {
                                         (*device).clone(),
                                         settings.scrcpy_options(),
                                         settings.pair_options(),
+                                        &settings.watch_title,
+                                        settings.effective_watch_height(),
                                     );
                                 }
                             }
@@ -3729,6 +3918,17 @@ impl App {
                         &mut self.settings.window_title,
                         160.0,
                         "",
+                        "Device name",
+                    );
+                });
+                setting_row(ui, "Watch title", true, |ui| {
+                    changed |= field(
+                        ui,
+                        "watch-title",
+                        &mut self.settings.watch_title,
+                        160.0,
+                        "",
+                        "Device name",
                     );
                 });
                 setting_row(ui, "iPhone title", true, |ui| {
@@ -3738,16 +3938,34 @@ impl App {
                         &mut self.settings.iphone_title,
                         160.0,
                         "",
+                        "Device name",
                     );
                 });
                 setting_row(ui, "Height", true, |ui| {
-                    fields_done |= field(ui, "height", &mut self.height_text, 80.0, "pt");
+                    fields_done |= field(ui, "height", &mut self.height_text, 80.0, "pt", "");
                 });
-                setting_row(ui, "Gap between phones", true, |ui| {
-                    fields_done |= field(ui, "gap", &mut self.gap_text, 80.0, "pt");
+                setting_row(ui, "Watch height", true, |ui| {
+                    fields_done |= field(
+                        ui,
+                        "watch-height",
+                        &mut self.watch_height_text,
+                        80.0,
+                        "pt",
+                        "",
+                    );
+                });
+                setting_row(ui, "Gap between screens", true, |ui| {
+                    fields_done |= field(ui, "gap", &mut self.gap_text, 80.0, "pt", "");
                 });
                 setting_row(ui, "Side by side", true, |ui| {
                     changed |= kit::toggle(ui, &mut self.settings.side_by_side, "Side by side");
+                });
+                setting_row(ui, "Watch in side by side", true, |ui| {
+                    changed |= kit::toggle(
+                        ui,
+                        &mut self.settings.watch_side_by_side,
+                        "Watch in side by side",
+                    );
                 });
                 setting_row(ui, "Touch pointer", true, |ui| {
                     changed |= kit::toggle(ui, &mut self.settings.touch_pointer, "Touch pointer");
@@ -5043,6 +5261,7 @@ mod tests {
         let actions = plan_auto_mirrors(
             &snapshot_with(vec![android.clone()], vec![]),
             true,
+            true,
             &HashSet::new(),
             false,
             &mut seen,
@@ -5054,6 +5273,7 @@ mod tests {
         let actions = plan_auto_mirrors(
             &snapshot_with(vec![], vec![iphone.clone()]),
             true,
+            true,
             &HashSet::new(),
             false,
             &mut seen,
@@ -5064,6 +5284,7 @@ mod tests {
         let mut seen = HashSet::new();
         let actions = plan_auto_mirrors(
             &snapshot_with(vec![android.clone()], vec![iphone.clone()]),
+            true,
             true,
             &HashSet::new(),
             false,
@@ -5082,6 +5303,7 @@ mod tests {
         let actions = plan_auto_mirrors(
             &snapshot_with(vec![android.clone()], vec![iphone.clone()]),
             false,
+            true,
             &HashSet::new(),
             false,
             &mut seen,
@@ -5099,6 +5321,7 @@ mod tests {
         let mirroring = HashSet::from([android.mirror_key.clone()]);
         let actions = plan_auto_mirrors(
             &snapshot_with(vec![android.clone()], vec![iphone.clone()]),
+            true,
             true,
             &mirroring,
             false,
@@ -5118,6 +5341,7 @@ mod tests {
         let actions = plan_auto_mirrors(
             &snapshot_with(vec![android.clone()], vec![iphone.clone()]),
             true,
+            true,
             &mirroring,
             false,
             &mut seen,
@@ -5135,6 +5359,7 @@ mod tests {
         let actions = plan_auto_mirrors(
             &snapshot_with(vec![android.clone()], vec![iphone.clone()]),
             true,
+            true,
             &HashSet::new(),
             false,
             &mut seen,
@@ -5144,6 +5369,7 @@ mod tests {
         let mut seen = HashSet::from([iphone_key.clone()]);
         let actions = plan_auto_mirrors(
             &snapshot_with(vec![android.clone()], vec![iphone.clone()]),
+            true,
             true,
             &HashSet::new(),
             false,
@@ -5157,6 +5383,7 @@ mod tests {
         let actions = plan_auto_mirrors(
             &snapshot_with(vec![android.clone()], vec![]),
             true,
+            true,
             &mirroring,
             false,
             &mut seen,
@@ -5165,6 +5392,7 @@ mod tests {
         assert!(!seen.contains(&iphone_key));
         let actions = plan_auto_mirrors(
             &snapshot_with(vec![android.clone()], vec![iphone.clone()]),
+            true,
             true,
             &mirroring,
             false,
@@ -5185,6 +5413,7 @@ mod tests {
             plan_auto_mirrors(
                 &snapshot_with(vec![android.clone()], vec![]),
                 true,
+                true,
                 &mirroring,
                 false,
                 &mut seen,
@@ -5194,6 +5423,7 @@ mod tests {
         assert!(
             plan_auto_mirrors(
                 &snapshot_with(vec![android.clone()], vec![]),
+                true,
                 true,
                 &HashSet::new(),
                 false,
@@ -5212,6 +5442,7 @@ mod tests {
                 vec![iphone.clone()],
             ),
             true,
+            true,
             &mirroring,
             true,
             &mut seen,
@@ -5222,7 +5453,7 @@ mod tests {
         let mut snap = snapshot_with(vec![android], vec![iphone.clone()]);
         snap.mirror.available = false;
         let mut seen = HashSet::new();
-        let actions = plan_auto_mirrors(&snap, true, &HashSet::new(), false, &mut seen);
+        let actions = plan_auto_mirrors(&snap, true, true, &HashSet::new(), false, &mut seen);
         assert_eq!(actions, vec![AutoMirrorAction::Iphone(iphone)]);
     }
 
@@ -5256,21 +5487,49 @@ mod tests {
     }
 
     #[test]
-    fn watch_is_excluded_from_side_by_side_pair() {
+    fn watch_pairs_with_phone_when_enabled_and_iphone_takes_precedence() {
         let mut watch = device_info("watch-1", true);
         watch.name = "Pixel Watch 3".to_string();
         watch.is_watch = true;
         let phone = device_info("pixel-1", true);
         let iphone = iphone_info("iphone-1");
 
-        let watch_only = snapshot_with(vec![watch.clone()], vec![iphone.clone()]);
-        assert!(side_by_side_pair(&watch_only, true).is_none());
+        // Watch alone with iPhone does not pair
+        let watch_and_iphone = snapshot_with(vec![watch.clone()], vec![iphone.clone()]);
+        assert!(side_by_side_pair(&watch_and_iphone, true, true).is_none());
 
-        let watch_and_phone = snapshot_with(vec![watch, phone.clone()], vec![iphone.clone()]);
-        let (paired_android, paired_iphone) =
-            side_by_side_pair(&watch_and_phone, true).expect("phone should pair with iPhone");
-        assert_eq!(paired_android.mirror_key, phone.mirror_key);
-        assert_eq!(paired_iphone.udid, iphone.udid);
+        // Phone + Watch pairs when watch_side_by_side is on, and splits when off
+        let phone_and_watch = snapshot_with(vec![phone.clone(), watch.clone()], vec![]);
+        assert!(side_by_side_pair(&phone_and_watch, true, false).is_none());
+        match side_by_side_pair(&phone_and_watch, true, true) {
+            Some(SideBySidePair::PhoneAndWatch(a, w)) => {
+                assert_eq!(a.mirror_key, phone.mirror_key);
+                assert_eq!(w.mirror_key, watch.mirror_key);
+            }
+            other => panic!("expected PhoneAndWatch, got {other:?}"),
+        }
+
+        // Auto-mirror promotes Phone + Watch into WatchPair when watch connects while phone mirrors
+        let mut seen = HashSet::from([phone.mirror_key.clone()]);
+        let mirroring = HashSet::from([phone.mirror_key.clone()]);
+        let actions = plan_auto_mirrors(&phone_and_watch, true, true, &mirroring, false, &mut seen);
+        assert_eq!(
+            actions,
+            vec![AutoMirrorAction::WatchPair {
+                android: phone.clone(),
+                watch: watch.clone(),
+            }]
+        );
+
+        // When iPhone is also connected, Phone + iPhone takes the Side by side pair
+        let all_three = snapshot_with(vec![watch, phone.clone()], vec![iphone.clone()]);
+        match side_by_side_pair(&all_three, true, true) {
+            Some(SideBySidePair::PhoneAndIphone(a, i)) => {
+                assert_eq!(a.mirror_key, phone.mirror_key);
+                assert_eq!(i.udid, iphone.udid);
+            }
+            other => panic!("expected PhoneAndIphone, got {other:?}"),
+        }
     }
 
     #[test]

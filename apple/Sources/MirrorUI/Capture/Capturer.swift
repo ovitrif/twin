@@ -2,11 +2,13 @@ import AppKit
 import AVFoundation
 import CoreImage
 
-/// A phone the window shows, for capturing it
+/// A phone or watch the window shows, for capturing it
 struct CapturedPhone {
     var side: PairSide
     var view: MirrorView
     var title: String
+    var scale: CGFloat = 1
+    var cornerRatio: CGFloat? = nil
 }
 
 /// A capture just saved
@@ -108,7 +110,11 @@ final class Capturer {
     func screenshot(_ target: CaptureTarget? = nil) throws -> URL {
         let chosen = try pick(target ?? self.target)
         let target = named(target ?? self.target, chosen)
-        let panes = chosen.compactMap { source in source.view.displayedImage().map { CapturePane(side: source.side, image: $0) } }
+        let panes = chosen.compactMap { source in
+            source.view.displayedImage().map {
+                CapturePane(side: source.side, image: $0, scale: source.scale, cornerRatio: source.cornerRatio)
+            }
+        }
         guard panes.count == chosen.count, let image = renderer.compose(panes, style: style(for: panes.count, recording: false)),
               let png = renderer.png(image) else { throw CaptureError.noFrames }
         let folder = settings.dayFolder()
@@ -143,7 +149,9 @@ final class Capturer {
         let target = named(requested, chosen)
         let screens = chosen.compactMap { $0.view.displayedImage() }
         guard screens.count == chosen.count else { throw CaptureError.noFrames }
-        let panes = zip(chosen, screens).map { CapturePane(side: $0.side, image: $1) }
+        let panes = zip(chosen, screens).map {
+            CapturePane(side: $0.side, image: $1, scale: $0.scale, cornerRatio: $0.cornerRatio)
+        }
         guard let first = renderer.compose(panes, style: style(for: panes.count, recording: true)) else {
             throw CaptureError.noFrames
         }
@@ -154,13 +162,13 @@ final class Capturer {
         let recorder = try CaptureRecorder(url: url, size: size, fps: settings.fps)
         let recording = Recording(recorder: recorder, target: target, sides: chosen.map(\.side))
         self.recording = recording
-        let views = Dictionary(chosen.map { ($0.side, $0.view) }, uniquingKeysWith: { a, _ in a })
+        let sourcesBySide = Dictionary(chosen.map { ($0.side, $0) }, uniquingKeysWith: { a, _ in a })
         let style = self.style(for: panes.count, recording: true)
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: 1.0 / Double(settings.fps), leeway: .milliseconds(2))
         timer.setEventHandler { [weak self, weak recording] in
             guard let self, let recording else { return }
-            self.frame(recording, views: views, style: style)
+            self.frame(recording, sources: sourcesBySide, style: style)
         }
         recording.timer = timer
         timer.resume()
@@ -168,17 +176,18 @@ final class Capturer {
         requested == self.target ? onChange?() : (self.target = requested)
     }
 
-    /// One frame: each phone's screen now, composed as the window shows them
-    private func frame(_ recording: Recording, views: [PairSide: MirrorView], style: CaptureRenderer.Style) {
+    /// One frame: each device's screen now, composed as the window shows them
+    private func frame(_ recording: Recording, sources: [PairSide: CapturedPhone], style: CaptureRenderer.Style) {
         guard !recording.recorder.isPaused else { return }
         let now = ProcessInfo.processInfo.systemUptime
         var panes: [CapturePane] = []
         for side in recording.sides {
-            guard let view = views[side] else { continue }
+            guard let source = sources[side] else { continue }
+            let view = source.view
             let screen = view.displayedImage() ?? recording.lastScreens[side]
             guard let screen else { continue }
             recording.lastScreens[side] = screen
-            var pane = CapturePane(side: side, image: screen)
+            var pane = CapturePane(side: side, image: screen, scale: source.scale, cornerRatio: source.cornerRatio)
             if let touch = view.touch {
                 // A press shows fully; a release fades over a third of a second
                 let strength = touch.down ? 1 : max(0, 1 - (now - touch.at) / 0.33)

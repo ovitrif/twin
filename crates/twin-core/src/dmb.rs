@@ -110,6 +110,55 @@ impl Dmb {
         Self::spawn(command)
     }
 
+    /// Side by side: two Android devices (e.g. phone and Wear OS watch) in one
+    /// Twin Mirror window, `gap` points apart.
+    pub fn spawn_android_pair(
+        &self,
+        left_serial: &str,
+        right_serial: &str,
+        options: &PairOptions,
+    ) -> Result<Child> {
+        Self::spawn(self.android_pair_command(left_serial, right_serial, options))
+    }
+
+    fn android_pair_command(
+        &self,
+        left_serial: &str,
+        right_serial: &str,
+        options: &PairOptions,
+    ) -> Command {
+        let mut command = Command::new(&self.path);
+        command.args([
+            "devices",
+            "--wait",
+            "--serial",
+            left_serial,
+            "--second-serial",
+            right_serial,
+        ]);
+        command.args(["--gap", &options.gap.to_string()]);
+        add_window_args(&mut command, options.height, options.touch_pointer);
+        if options.on_top {
+            command.arg("--on-top");
+        }
+        if options.second_round {
+            command.arg("--second-round");
+        }
+        if let Some(scale) = options.second_scale_permille {
+            command.args([
+                "--second-scale",
+                &format!("{:.3}", f32::from(scale) / 1000.0),
+            ]);
+        }
+        if !options.android_title.is_empty() {
+            command.args(["--android-title", &options.android_title]);
+        }
+        if !options.iphone_title.is_empty() {
+            command.args(["--iphone-title", &options.iphone_title]);
+        }
+        command
+    }
+
     pub fn path(&self) -> &std::path::Path {
         &self.path
     }
@@ -200,6 +249,10 @@ pub struct PairOptions {
     pub on_top: bool,
     /// Circular frame for round Wear OS watches
     pub round: bool,
+    /// Circular frame for the right pane in a side-by-side pair (e.g. a watch)
+    pub second_round: bool,
+    /// Relative long-side scale of the right pane in thousandths (e.g. 408 = 0.408)
+    pub second_scale_permille: Option<u16>,
 }
 
 fn add_window_args(command: &mut Command, height: u32, touch_pointer: bool) {
@@ -266,6 +319,8 @@ mod tests {
             touch_pointer: true,
             on_top: false,
             round: true,
+            second_round: false,
+            second_scale_permille: None,
         };
         let watch_args: Vec<_> = dmb
             .android_command("192.168.1.44:37123", &options)
@@ -281,6 +336,21 @@ mod tests {
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
         assert!(!phone_args.contains(&"--round".to_string()));
+
+        options.height = 980;
+        options.android_title = "Pixel 10 Pro".into();
+        options.iphone_title = "Pixel Watch 3".into();
+        options.second_round = true;
+        options.second_scale_permille = Some(408);
+        let pair_args: Vec<_> = dmb
+            .android_pair_command("5C020DLCH0007Q", "127.0.0.1:46646", &options)
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(pair_args.contains(&"--second-serial".to_string()));
+        assert!(pair_args.contains(&"--second-round".to_string()));
+        assert!(pair_args.contains(&"--second-scale".to_string()));
+        assert!(pair_args.contains(&"0.408".to_string()));
     }
 
     #[test]
