@@ -159,20 +159,30 @@ impl Settings {
         }
     }
 
-    pub fn load() -> Self {
-        let mut settings: Self = config_path()
-            .and_then(|path| fs::read_to_string(path).ok())
-            .and_then(|raw| toml::from_str(&raw).ok())
-            .unwrap_or_default();
-        // Older versions saved fixed defaults ("Pixel 10 Pro", "Android", "iPhone");
-        // empty now uses each device's connected name.
-        if matches!(settings.window_title.as_str(), "Pixel 10 Pro" | "Android") {
-            settings.window_title.clear();
-        }
-        if settings.iphone_title == "iPhone" {
-            settings.iphone_title.clear();
+    fn parse_config(raw: &str) -> Self {
+        let legacy_titles = toml::from_str::<toml::Table>(raw)
+            .map(|table| !table.contains_key("watch_title"))
+            .unwrap_or(false);
+        let mut settings: Self = toml::from_str(raw).unwrap_or_default();
+        if legacy_titles {
+            // Older versions saved fixed defaults ("Pixel 10 Pro", "Android", "iPhone");
+            // empty now uses each device's connected name. Once saved with watch_title,
+            // any explicit title the user enters (including "Android" or "iPhone") persists.
+            if matches!(settings.window_title.as_str(), "Pixel 10 Pro" | "Android") {
+                settings.window_title.clear();
+            }
+            if settings.iphone_title == "iPhone" {
+                settings.iphone_title.clear();
+            }
         }
         settings
+    }
+
+    pub fn load() -> Self {
+        config_path()
+            .and_then(|path| fs::read_to_string(path).ok())
+            .map(|raw| Self::parse_config(&raw))
+            .unwrap_or_default()
     }
 
     pub fn save(&self) {
@@ -278,5 +288,28 @@ auto_mirror = false
         };
         assert_eq!(settings.watch_pair_scale_permille(), 408);
         assert!(settings.watch_side_by_side);
+    }
+
+    #[test]
+    fn explicit_android_and_iphone_titles_persist_after_watch_title_schema() {
+        let legacy = Settings::parse_config(
+            r#"
+window_title = "Android"
+iphone_title = "iPhone"
+"#,
+        );
+        assert_eq!(legacy.window_title, "");
+        assert_eq!(legacy.iphone_title, "");
+
+        let current = Settings::parse_config(
+            r#"
+window_title = "Android"
+watch_title = "Watch"
+iphone_title = "iPhone"
+"#,
+        );
+        assert_eq!(current.window_title, "Android");
+        assert_eq!(current.watch_title, "Watch");
+        assert_eq!(current.iphone_title, "iPhone");
     }
 }
