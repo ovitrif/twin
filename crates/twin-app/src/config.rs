@@ -32,6 +32,8 @@ pub struct Settings {
     pub borderless: bool,
     /// Auto-start mirroring when a physical phone connects (never emulators).
     pub auto_mirror: bool,
+    /// Auto-connect paired wireless Android phones and watches seen via Bonjour.
+    pub auto_reconnect: bool,
     /// Mirroring a physical phone with an iPhone (or watch) opens both in
     /// one window, `gap` points apart.
     pub side_by_side: bool,
@@ -70,6 +72,7 @@ impl Default for Settings {
             always_on_top: true,
             borderless: true,
             auto_mirror: false,
+            auto_reconnect: true,
             side_by_side: false,
             watch_side_by_side: true,
             gap: 12,

@@ -114,6 +114,7 @@ enum Screen {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum PairMode {
     #[default]
+    Overview,
     Qr,
     Code,
 }
@@ -370,7 +371,7 @@ impl App {
 
         let menu = Menu::new();
         let show_item = MenuItem::new("Show Twin", true, None);
-        let pair_item = MenuItem::new("Pair new device", true, None);
+        let pair_item = MenuItem::new("Connect Android", true, None);
         let refresh_item = MenuItem::new("Refresh status", true, None);
         let quit_item = MenuItem::new("Quit Twin", true, None);
         menu.append_items(&[
@@ -401,6 +402,7 @@ impl App {
         }));
 
         let shared = Arc::new(Mutex::new(Shared::default()));
+        shared.lock().unwrap().auto_reconnect = settings.auto_reconnect;
         if needs_full_status_refresh(false, settings.auto_mirror) {
             backend::refresh_status(shared.clone(), ctx.clone());
         } else {
@@ -452,7 +454,11 @@ impl App {
             unsaved_frame: None,
             text_focused: false,
             logs_text: (u64::MAX, String::new(), 0),
-            pair_mode: PairMode::Qr,
+            pair_mode: if crate::mock::pairing().is_some() {
+                PairMode::Qr
+            } else {
+                PairMode::Overview
+            },
             pair_endpoint: String::new(),
             pair_code: String::new(),
             pair_endpoint_auto: None,
@@ -550,6 +556,11 @@ impl App {
     fn enter_pair_mode(&mut self, ctx: &Context) {
         self.pair_form_error = None;
         match self.pair_mode {
+            PairMode::Overview => {
+                backend::cancel_unscanned_pairing(&self.shared);
+                backend::stop_pairing_discovery(&self.shared);
+                backend::refresh_status(self.shared.clone(), ctx.clone());
+            }
             PairMode::Qr => {
                 backend::stop_pairing_discovery(&self.shared);
                 backend::start_pairing(self.shared.clone(), ctx.clone());
@@ -1543,7 +1554,7 @@ const WINDOW_PAGE_WIDTH: f32 = 640.0;
 fn tab_label(screen: Screen) -> &'static str {
     match screen {
         Screen::Devices => "Devices",
-        Screen::Pair => "Pair",
+        Screen::Pair => "Connect",
         Screen::Logs => "Logs",
         Screen::Settings => "Settings",
     }
@@ -1551,7 +1562,7 @@ fn tab_label(screen: Screen) -> &'static str {
 
 fn window_title(screen: Screen) -> &'static str {
     match screen {
-        Screen::Pair => "Pair a device",
+        Screen::Pair => "Connect Android",
         screen => tab_label(screen),
     }
 }
@@ -1779,6 +1790,7 @@ struct PhoneRow<'a> {
     subtitle: &'a str,
     connection: kit::Glyph,
     mirroring: bool,
+    action_glyph: Option<kit::Glyph>,
     look: kit::ButtonLook,
     tooltip: &'a str,
 }
@@ -1854,11 +1866,11 @@ fn phone_row(ui: &mut Ui, row: PhoneRow<'_>) -> bool {
             text_width,
         );
     }
-    let glyph = if row.mirroring {
+    let glyph = row.action_glyph.unwrap_or(if row.mirroring {
         kit::Glyph::Stop
     } else {
         kit::Glyph::Play
-    };
+    });
     ui.push_id(("phone", row.key), |ui| {
         put(ui, button, |ui| {
             kit::square_button(ui, glyph, row.look, row.tooltip).clicked()
@@ -1973,8 +1985,12 @@ fn android_phone_row(
     mirroring: bool,
     mirror_ok: bool,
     in_pair: bool,
+    connecting: bool,
 ) -> bool {
-    let subtitle = if device.is_watch {
+    let offline_wireless = !device.ready && device.wireless && !mirroring;
+    let subtitle = if offline_wireless {
+        "Offline".to_string()
+    } else if device.is_watch {
         "Wear OS".to_string()
     } else if device.android_version.is_empty() {
         String::new()
@@ -1987,6 +2003,34 @@ fn android_phone_row(
         if device.is_watch { "watch" } else { "phone" },
         device.state
     );
+    let (action_glyph, look, tooltip): (Option<kit::Glyph>, kit::ButtonLook, &str) =
+        if offline_wireless {
+            (
+                Some(kit::Glyph::Link),
+                if connecting {
+                    kit::ButtonLook::Busy
+                } else {
+                    kit::ButtonLook::Normal
+                },
+                if connecting {
+                    "Reconnecting…"
+                } else {
+                    "Reconnect over Wi-Fi"
+                },
+            )
+        } else {
+            (
+                None,
+                mirror_look(mirroring, (device.ready && mirror_ok) || in_pair),
+                if !device.ready && !mirroring {
+                    &waiting
+                } else if !mirror_ok && !mirroring && !in_pair {
+                    "Twin Mirror is missing; reinstall Twin to mirror"
+                } else {
+                    mirror_tooltip(mirroring, in_pair)
+                },
+            )
+        };
     phone_row(
         ui,
         PhoneRow {
@@ -2007,16 +2051,259 @@ fn android_phone_row(
                 kit::Glyph::Usb
             },
             mirroring,
-            look: mirror_look(mirroring, (device.ready && mirror_ok) || in_pair),
-            tooltip: if !device.ready && !mirroring {
-                &waiting
-            } else if !mirror_ok && !mirroring && !in_pair {
-                "Twin Mirror is missing; reinstall Twin to mirror"
+            action_glyph,
+            look,
+            tooltip,
+        },
+    )
+}
+
+fn nearby_wireless_row(
+    ui: &mut Ui,
+    device: &twin_core::dnssd::DiscoveredConnectDevice,
+    connecting: bool,
+) -> bool {
+    phone_row(
+        ui,
+        PhoneRow {
+            key: &device.endpoint,
+            mark: if device.is_watch {
+                Mark::Glyph(kit::Glyph::Watch)
+            } else if device.name.starts_with("Pixel") {
+                Mark::Google
             } else {
-                mirror_tooltip(mirroring, in_pair)
+                ANDROID_TILE
+            },
+            name: &device.name,
+            subtitle: "Nearby on Wi-Fi",
+            connection: kit::Glyph::Wifi,
+            mirroring: false,
+            action_glyph: Some(kit::Glyph::Link),
+            look: if connecting {
+                kit::ButtonLook::Busy
+            } else {
+                kit::ButtonLook::Normal
+            },
+            tooltip: if connecting {
+                "Connecting…"
+            } else {
+                "Connect over Wi-Fi"
             },
         },
     )
+}
+
+fn adb_health_issue_copy(health: &backend::AdbHealth) -> (&'static str, &'static str) {
+    if health.local_network_blocked {
+        (
+            "Local network blocked",
+            "Restart ADB or allow Twin in Local Network settings",
+        )
+    } else if health.server_count > 1 {
+        (
+            "Multiple ADB servers running",
+            "Restart ADB to clear duplicate connections",
+        )
+    } else {
+        (
+            "Wi-Fi discovery needs a restart",
+            "ADB stopped seeing paired wireless devices",
+        )
+    }
+}
+
+/// Compact warning card shown on Devices when ADB health has a known issue.
+/// Returns whether the Restart ADB button was clicked.
+fn adb_health_notice_card(ui: &mut Ui, health: &backend::AdbHealth, restarting: bool) -> bool {
+    let (title, subtitle) = adb_health_issue_copy(health);
+    let mut clicked = false;
+    kit::card(ui, |ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
+        let painter = ui.painter().clone();
+        let icon_pos = egui::pos2(rect.left() + kit::ROW_LEFT + 8.0, rect.center().y);
+        painter.text(
+            icon_pos,
+            egui::Align2::CENTER_CENTER,
+            ph::WARNING,
+            theme::icon_font(18.0),
+            theme::red(),
+        );
+        let button = Rect::from_min_size(
+            egui::pos2(
+                rect.right() - kit::ROW_RIGHT - kit::BUTTON,
+                rect.center().y - kit::BUTTON / 2.0,
+            ),
+            vec2(kit::BUTTON, kit::BUTTON),
+        );
+        let text_left = rect.left() + kit::ROW_LEFT + 28.0;
+        let text_width = button.left() - 10.0 - text_left;
+        paint_fitted(
+            &painter,
+            egui::pos2(text_left, rect.center().y - 9.0),
+            egui::Align2::LEFT_CENTER,
+            title,
+            kit::font(13.0, theme::MEDIUM),
+            theme::text_strong(),
+            text_width,
+        );
+        paint_fitted(
+            &painter,
+            egui::pos2(text_left, rect.center().y + 10.0),
+            egui::Align2::LEFT_CENTER,
+            subtitle,
+            kit::regular_font(11.5),
+            theme::heading(),
+            text_width,
+        );
+        clicked = ui
+            .push_id("adb-health-restart", |ui| {
+                put(ui, button, |ui| {
+                    kit::square_button(
+                        ui,
+                        kit::Glyph::Refresh,
+                        if restarting {
+                            kit::ButtonLook::Busy
+                        } else {
+                            kit::ButtonLook::Normal
+                        },
+                        if restarting {
+                            "Restarting ADB…"
+                        } else {
+                            "Restart ADB"
+                        },
+                    )
+                    .clicked()
+                })
+            })
+            .inner;
+    });
+    clicked
+}
+
+/// Clickable two-line option row inside a Connect card.
+fn connect_option_row(ui: &mut Ui, id: &str, title: &str, subtitle: &str, divider: bool) -> bool {
+    if divider {
+        kit::row_divider(ui);
+    }
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
+    kit::button_info(&response, true, title);
+    let (hover, _) = kit::overlay(ui, &response);
+    // Keep hover highlight inset from the card stroke and sibling rows
+    let highlight = rect.shrink2(vec2(4.0, 2.0));
+    ui.painter().rect_filled(highlight, 9.0, hover);
+    kit::focus_ring(ui, &response, highlight, 9.0);
+    let painter = ui.painter();
+    let text_left = rect.left() + kit::ROW_LEFT;
+    let caret_x = rect.right() - kit::ROW_LEFT - 6.0;
+    let text_width = caret_x - 16.0 - text_left;
+    paint_fitted(
+        painter,
+        egui::pos2(text_left, rect.center().y - 9.0),
+        egui::Align2::LEFT_CENTER,
+        title,
+        kit::font(13.5, theme::MEDIUM),
+        theme::text_strong(),
+        text_width,
+    );
+    paint_fitted(
+        painter,
+        egui::pos2(text_left, rect.center().y + 10.0),
+        egui::Align2::LEFT_CENTER,
+        subtitle,
+        kit::regular_font(12.0),
+        theme::heading(),
+        text_width,
+    );
+    painter.text(
+        egui::pos2(caret_x, rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        ph::CARET_RIGHT,
+        theme::icon_font(14.0),
+        theme::icon_muted(),
+    );
+    let _ = id;
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+/// A status + square action button row inside the Connection health card.
+#[allow(clippy::too_many_arguments)]
+fn health_status_row(
+    ui: &mut Ui,
+    id: &str,
+    ok: bool,
+    label: &str,
+    status: &str,
+    divider: bool,
+    glyph: kit::Glyph,
+    look: kit::ButtonLook,
+    tooltip: &str,
+) -> bool {
+    if divider {
+        kit::row_divider(ui);
+    }
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), kit::SETTING_ROW), Sense::hover());
+    let painter = ui.painter().clone();
+    let check_color = if ok { theme::green() } else { theme::red() };
+    let icon_glyph = if ok { ph::CHECK } else { ph::WARNING };
+    painter.text(
+        egui::pos2(rect.left() + kit::ROW_LEFT + 8.0, rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        icon_glyph,
+        theme::icon_font(17.0),
+        check_color,
+    );
+    let button = Rect::from_min_size(
+        egui::pos2(
+            rect.right() - kit::ROW_RIGHT - kit::BUTTON,
+            rect.center().y - kit::BUTTON / 2.0,
+        ),
+        vec2(kit::BUTTON, kit::BUTTON),
+    );
+    let status_right = button.left() - 8.0;
+    let status_color = if ok { theme::heading() } else { theme::red() };
+    let status_font = kit::regular_font(12.5);
+    let status_w = painter
+        .layout_no_wrap(status.to_owned(), status_font.clone(), status_color)
+        .size()
+        .x;
+    painter.text(
+        egui::pos2(status_right, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        status,
+        status_font,
+        status_color,
+    );
+    let text_left = rect.left() + kit::ROW_LEFT + 25.0;
+    let text_width = (status_right - status_w - 10.0 - text_left).max(40.0);
+    paint_fitted(
+        &painter,
+        egui::pos2(text_left, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        kit::regular_font(13.0),
+        theme::text_bright(),
+        text_width,
+    );
+    ui.push_id(("health-row", id), |ui| {
+        put(ui, button, |ui| {
+            kit::square_button(ui, glyph, look, tooltip).clicked()
+        })
+    })
+    .inner
+}
+
+fn open_local_network_settings() {
+    #[cfg(target_os = "macos")]
+    {
+        std::thread::spawn(|| {
+            let _ = std::process::Command::new("open")
+                .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")
+                .status();
+        });
+    }
 }
 
 fn iphone_phone_row(
@@ -2044,6 +2331,7 @@ fn iphone_phone_row(
             subtitle: &subtitle,
             connection: kit::Glyph::Usb,
             mirroring,
+            action_glyph: None,
             look: mirror_look(mirroring, true),
             tooltip: mirror_tooltip(mirroring, in_pair),
         },
@@ -2812,6 +3100,9 @@ impl eframe::App for App {
         if self.screen == Screen::Pair && pairing_done {
             self.pair_code.clear();
             self.pair_form_error = None;
+            if crate::mock::pairing().is_none() {
+                self.pair_mode = PairMode::Overview;
+            }
             self.go(Screen::Devices, ctx);
         }
     }
@@ -3059,7 +3350,7 @@ impl App {
 
         match screen {
             Screen::Devices => self.devices_page(&mut screen_ui, ctx, fade, in_window),
-            Screen::Pair => self.pair_screen(&mut screen_ui, ctx),
+            Screen::Pair => self.pair_screen(&mut screen_ui, ctx, fade),
             Screen::Logs => self.logs_tab(&mut screen_ui, fade),
             Screen::Settings => self.settings_screen(&mut screen_ui, ctx, fade),
         }
@@ -3285,7 +3576,15 @@ impl App {
     }
 
     fn devices_list(&mut self, ui: &mut Ui, ctx: &Context, fade: &dyn Fn(egui::Pos2) -> Color32) {
-        let (snapshot, (mirrors, pair_keys), starting_avds, deleting_avds, stopping) = {
+        let (
+            snapshot,
+            (mirrors, pair_keys),
+            starting_avds,
+            deleting_avds,
+            stopping,
+            connecting_wireless,
+            restarting_adb,
+        ) = {
             let mut state = self.shared.lock().unwrap();
             // Clear windows closed outside the popover before the next 5 s poll
             state.reap_finished_mirrors();
@@ -3307,6 +3606,8 @@ impl App {
                 state.starting_avds.clone(),
                 state.deleting_avds.clone(),
                 state.stopping.clone(),
+                state.connecting_wireless.clone(),
+                state.restarting_adb,
             )
         };
 
@@ -3433,6 +3734,7 @@ impl App {
                                 android_mirroring,
                                 scrcpy_ok,
                                 android_paired || android_action == PairPhoneAction::PromoteToPair,
+                                false,
                             ) {
                                 match android_action {
                                     PairPhoneAction::TogglePairPane { show } => {
@@ -3517,6 +3819,7 @@ impl App {
                                 android_mirroring,
                                 scrcpy_ok,
                                 android_paired || android_action == PairPhoneAction::PromoteToPair,
+                                false,
                             ) {
                                 match android_action {
                                     PairPhoneAction::TogglePairPane { show } => {
@@ -3557,6 +3860,7 @@ impl App {
                                 watch_mirroring,
                                 scrcpy_ok,
                                 watch_paired || watch_action == PairPhoneAction::PromoteToPair,
+                                false,
                             ) {
                                 match watch_action {
                                     PairPhoneAction::TogglePairPane { show } => {
@@ -3585,12 +3889,18 @@ impl App {
                             }
                         }
                     });
-                    if !androids.is_empty() || !iphones.is_empty() {
+                    if !androids.is_empty()
+                        || !iphones.is_empty()
+                        || !snapshot.nearby_wireless.is_empty()
+                    {
                         kit::row_divider(ui);
                     }
                 }
 
-                if !androids.is_empty() || !iphones.is_empty() {
+                if !androids.is_empty()
+                    || !iphones.is_empty()
+                    || !snapshot.nearby_wireless.is_empty()
+                {
                     phones_block(ui, |ui| {
                         let mut first = true;
                         for device in &androids {
@@ -3598,8 +3908,20 @@ impl App {
                                 ui.add_space(16.0);
                             }
                             let mirroring = mirrors.contains(&device.mirror_key);
-                            if android_phone_row(ui, device, mirroring, scrcpy_ok, false) {
-                                if pair_keys.contains(&device.mirror_key) {
+                            let offline_wireless = !device.ready && device.wireless && !mirroring;
+                            let connecting = connecting_wireless.contains(&device.serial);
+                            if android_phone_row(
+                                ui, device, mirroring, scrcpy_ok, false, connecting,
+                            ) {
+                                if offline_wireless {
+                                    backend::connect_wireless(
+                                        shared.clone(),
+                                        ctx.clone(),
+                                        device.serial.clone(),
+                                        Some(device.serial.clone()),
+                                        device.name.clone(),
+                                    );
+                                } else if pair_keys.contains(&device.mirror_key) {
                                     backend::stop_pair(shared);
                                 } else if mirroring {
                                     backend::stop_mirror(shared, &device.mirror_key);
@@ -3640,15 +3962,37 @@ impl App {
                                 }
                             }
                         }
+                        for nearby in &snapshot.nearby_wireless {
+                            if !std::mem::take(&mut first) {
+                                ui.add_space(16.0);
+                            }
+                            let connecting = connecting_wireless.contains(&nearby.endpoint);
+                            if nearby_wireless_row(ui, nearby, connecting) {
+                                backend::connect_wireless(
+                                    shared.clone(),
+                                    ctx.clone(),
+                                    nearby.endpoint.clone(),
+                                    None,
+                                    nearby.name.clone(),
+                                );
+                            }
+                        }
                     });
                 } else if pair.is_none() {
                     empty_row(
                         ui,
                         "No phones connected",
-                        "Plug one in, or pair one over Wi-Fi with a QR code",
+                        "Plug one in, or connect one over Wi-Fi",
                     );
                 }
             });
+
+            if snapshot.adb_health.has_issue() {
+                ui.add_space(12.0);
+                if adb_health_notice_card(ui, &snapshot.adb_health, restarting_adb) {
+                    backend::restart_adb(shared.clone(), ctx.clone());
+                }
+            }
 
             if snapshot.avds.is_empty() && snapshot.simulators.is_empty() {
                 return;
@@ -3976,6 +4320,19 @@ impl App {
                     changed |=
                         kit::toggle(ui, &mut self.settings.auto_mirror, "Mirror when connected");
                 });
+                setting_row(ui, "Auto-reconnect wireless", true, |ui| {
+                    if kit::toggle(
+                        ui,
+                        &mut self.settings.auto_reconnect,
+                        "Auto-reconnect wireless",
+                    ) {
+                        changed = true;
+                        self.shared.lock().unwrap().auto_reconnect = self.settings.auto_reconnect;
+                        if self.settings.auto_reconnect {
+                            backend::refresh_status(self.shared.clone(), ctx.clone());
+                        }
+                    }
+                });
             });
 
             ui.add_space(8.0);
@@ -4117,12 +4474,15 @@ impl App {
         }
     }
 
-    fn pair_screen(&mut self, ui: &mut Ui, ctx: &Context) {
-        let (phase, candidates) = {
+    fn pair_screen(&mut self, ui: &mut Ui, ctx: &Context, fade: &dyn Fn(egui::Pos2) -> Color32) {
+        let (phase, candidates, snapshot, connecting_wireless, restarting_adb) = {
             let state = self.shared.lock().unwrap();
             (
                 state.pairing.as_ref().map(|session| session.phase.clone()),
                 state.pairing_candidates.clone(),
+                state.snapshot.clone(),
+                state.connecting_wireless.clone(),
+                state.restarting_adb,
             )
         };
 
@@ -4404,29 +4764,189 @@ impl App {
                     }
                 }
             }
+            _ if self.pair_mode == PairMode::Overview => {
+                let mut next_mode = None;
+                let shared = self.shared.clone();
+                ui.vertical_centered(|ui| {
+                    ui.add_space(4.0);
+                    self.pair_mode_switcher(ui, ctx);
+                });
+                ui.add_space(12.0);
+                chrome_scroll(ui, "connect-scroll", fade, false, |ui| {
+                    kit::heading(ui, "Pair Android over Wi-Fi", theme::heading());
+                    kit::card(ui, |ui| {
+                        if connect_option_row(
+                            ui,
+                            "pair-qr",
+                            "Pair with QR code",
+                            "Android phones",
+                            false,
+                        ) {
+                            next_mode = Some(PairMode::Qr);
+                        }
+                        if connect_option_row(
+                            ui,
+                            "pair-code",
+                            "Pair with 6-digit code",
+                            "Wear OS watches and Android phones",
+                            true,
+                        ) {
+                            next_mode = Some(PairMode::Code);
+                        }
+                    });
+
+                    ui.add_space(16.0);
+                    kit::heading(ui, "Nearby on Wi-Fi", theme::heading());
+                    kit::card(ui, |ui| {
+                        let offline_wireless: Vec<&backend::DeviceInfo> = snapshot
+                            .as_ref()
+                            .map(|snap| {
+                                snap.devices
+                                    .iter()
+                                    .filter(|d| !d.is_emulator && !d.ready && d.wireless)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let nearby: &[twin_core::dnssd::DiscoveredConnectDevice] = snapshot
+                            .as_ref()
+                            .map(|snap| snap.nearby_wireless.as_slice())
+                            .unwrap_or(&[]);
+
+                        if offline_wireless.is_empty() && nearby.is_empty() {
+                            empty_row(
+                                ui,
+                                "No paired Android devices waiting",
+                                "Turn on Wireless debugging on your phone or watch",
+                            );
+                        } else {
+                            phones_block(ui, |ui| {
+                                let mut first = true;
+                                for device in &offline_wireless {
+                                    if !std::mem::take(&mut first) {
+                                        ui.add_space(16.0);
+                                    }
+                                    let connecting = connecting_wireless.contains(&device.serial);
+                                    if android_phone_row(ui, device, false, true, false, connecting)
+                                    {
+                                        backend::connect_wireless(
+                                            shared.clone(),
+                                            ctx.clone(),
+                                            device.serial.clone(),
+                                            Some(device.serial.clone()),
+                                            device.name.clone(),
+                                        );
+                                    }
+                                }
+                                for device in nearby {
+                                    if !std::mem::take(&mut first) {
+                                        ui.add_space(16.0);
+                                    }
+                                    let connecting = connecting_wireless.contains(&device.endpoint);
+                                    if nearby_wireless_row(ui, device, connecting) {
+                                        backend::connect_wireless(
+                                            shared.clone(),
+                                            ctx.clone(),
+                                            device.endpoint.clone(),
+                                            None,
+                                            device.name.clone(),
+                                        );
+                                    }
+                                }
+                            });
+                        }
+                    });
+
+                    ui.add_space(16.0);
+                    kit::heading(ui, "Connection health", theme::heading());
+                    let health = snapshot
+                        .as_ref()
+                        .map(|snap| snap.adb_health.clone())
+                        .unwrap_or_default();
+                    let adb_ok = !health.has_issue();
+                    let adb_status = if health.local_network_blocked {
+                        "Blocked".to_string()
+                    } else if health.server_count > 1 {
+                        format!("{} servers", health.server_count)
+                    } else if health.mdns_wedged {
+                        "Discovery stuck".to_string()
+                    } else {
+                        "Running".to_string()
+                    };
+                    kit::card(ui, |ui| {
+                        if health_status_row(
+                            ui,
+                            "adb",
+                            adb_ok,
+                            "ADB server",
+                            &adb_status,
+                            false,
+                            kit::Glyph::Refresh,
+                            if restarting_adb {
+                                kit::ButtonLook::Busy
+                            } else {
+                                kit::ButtonLook::Normal
+                            },
+                            if restarting_adb {
+                                "Restarting ADB…"
+                            } else {
+                                "Restart ADB"
+                            },
+                        ) {
+                            backend::restart_adb(shared.clone(), ctx.clone());
+                        }
+                        #[cfg(target_os = "macos")]
+                        {
+                            let net_ok = !health.local_network_blocked;
+                            let net_status = if net_ok { "Allowed" } else { "Blocked" };
+                            if health_status_row(
+                                ui,
+                                "local-network",
+                                net_ok,
+                                "Local network",
+                                net_status,
+                                true,
+                                kit::Glyph::Show,
+                                kit::ButtonLook::Normal,
+                                "Open Local Network settings",
+                            ) {
+                                open_local_network_settings();
+                            }
+                        }
+                    });
+                    ui.add_space(4.0);
+                });
+                if let Some(mode) = next_mode {
+                    self.pair_mode = mode;
+                    self.enter_pair_mode(ctx);
+                }
+            }
             _ => {}
         }
     }
 
     fn pair_mode_switcher(&mut self, ui: &mut Ui, ctx: &Context) {
-        let selected = usize::from(self.pair_mode == PairMode::Code);
-        let (rect, _) = ui.allocate_exact_size(vec2(220.0, 30.0), Sense::hover());
+        let selected = match self.pair_mode {
+            PairMode::Overview => 0,
+            PairMode::Qr => 1,
+            PairMode::Code => 2,
+        };
+        let (rect, _) = ui.allocate_exact_size(vec2(270.0, 30.0), Sense::hover());
         let position =
             ui.ctx()
                 .animate_value_with_time(ui.id().with("pair-mode-pill"), selected as f32, 0.18);
         if let Some(index) = kit::segmented(
             ui,
             rect,
-            &["QR code", "Pairing code"],
+            &["Overview", "QR code", "Code"],
             selected,
             position,
             12.0,
         ) && index != selected
         {
-            self.pair_mode = if index == 0 {
-                PairMode::Qr
-            } else {
-                PairMode::Code
+            self.pair_mode = match index {
+                0 => PairMode::Overview,
+                1 => PairMode::Qr,
+                _ => PairMode::Code,
             };
             self.enter_pair_mode(ctx);
         }
@@ -5483,6 +6003,8 @@ mod tests {
             mirror: tool.clone(),
             xcode: tool,
             devices,
+            nearby_wireless: vec![],
+            adb_health: backend::AdbHealth::default(),
             avds: vec![],
             iphones,
             simulators: vec![],

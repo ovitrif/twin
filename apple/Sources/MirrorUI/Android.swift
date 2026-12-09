@@ -27,32 +27,47 @@ final class ScrcpySource: FrameSource {
     var onError: ((String) -> Void)?
     let serial: String
 
-    private let makeSession: () -> ScrcpyClient
-    private let isReady: () -> Bool
+    private let makeSession: (String) -> ScrcpyClient
+    private let resolveSerial: () -> String?
     private let retryDelay: TimeInterval
     private let queue = DispatchQueue(label: "dmb.scrcpy.source", qos: .userInitiated)
     private let lock = NSLock()
     private var current: ScrcpyClient?
+    private var currentSerial: String
     private var stopped = false
     private var retryWork: DispatchWorkItem?
 
     /// The live scrcpy session, or nil while disconnected/reconnecting
     var activeSession: ScrcpyClient? { lock.withLock { current } }
+    /// The ADB serial currently active for this device (updates across USB <-> Wi-Fi switches)
+    var activeSerial: String { lock.withLock { currentSerial } }
 
     convenience init(serial: String, adb: String, server: String, maxSize: Int = 0, retryDelay: TimeInterval = 1.5) {
+        let hw = ScrcpySession.hardwareSerial(from: serial)
         self.init(
             serial: serial,
             retryDelay: retryDelay,
-            isReady: { ScrcpySession.isDeviceReady(adb: adb, serial: serial) },
-            makeSession: { ScrcpySession(serial: serial, adb: adb, server: server, maxSize: maxSize) }
+            resolveSerial: { ScrcpySession.resolveOnlineSerial(adb: adb, preferred: serial, hardwareSerial: hw) },
+            makeSession: { ScrcpySession(serial: $0, adb: adb, server: server, maxSize: maxSize) }
+        )
+    }
+
+    convenience init(serial: String, retryDelay: TimeInterval = 1.5,
+                     isReady: @escaping () -> Bool, makeSession: @escaping () -> ScrcpyClient) {
+        self.init(
+            serial: serial,
+            retryDelay: retryDelay,
+            resolveSerial: { isReady() ? serial : nil },
+            makeSession: { _ in makeSession() }
         )
     }
 
     init(serial: String, retryDelay: TimeInterval = 1.5,
-         isReady: @escaping () -> Bool, makeSession: @escaping () -> ScrcpyClient) {
+         resolveSerial: @escaping () -> String?, makeSession: @escaping (String) -> ScrcpyClient) {
         self.serial = serial
+        self.currentSerial = serial
         self.retryDelay = retryDelay
-        self.isReady = isReady
+        self.resolveSerial = resolveSerial
         self.makeSession = makeSession
     }
 
@@ -77,11 +92,17 @@ final class ScrcpySource: FrameSource {
         queue.async { [weak self] in
             guard let self else { return }
             guard self.lock.withLock({ !self.stopped }) else { return }
-            if !initial && !self.isReady() {
+            let targetSerial: String
+            if initial {
+                targetSerial = self.resolveSerial() ?? self.serial
+            } else if let resolved = self.resolveSerial() {
+                targetSerial = resolved
+            } else {
                 self.scheduleRetry()
                 return
             }
-            let session = self.makeSession()
+            self.lock.withLock { self.currentSerial = targetSerial }
+            let session = self.makeSession(targetSerial)
             session.onFrame = { [weak self] in self?.onFrame?($0) }
             session.onClipboard = { [weak self] in self?.onClipboard?($0) }
             session.onEnded = { [weak self, weak session] error in

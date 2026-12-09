@@ -95,3 +95,30 @@ import Testing
     #expect(candidates.firstIndex(of: bundled)! < candidates.firstIndex(of: "/Applications/Twin.app/Contents/Helpers/platform-tools/adb")!)
     #expect(candidates.contains("/Users/me/Library/Android/sdk/platform-tools/adb"))
 }
+
+@Test func resolvesOnlineSerialAcrossUsbAndWifiTlsSwitches() {
+    #expect(ScrcpySession.hardwareSerial(from: "48081JEAYW07ET") == "48081JEAYW07ET")
+    #expect(ScrcpySession.hardwareSerial(from: "adb-48081JEAYW07ET-K6BYwT._adb-tls-connect._tcp") == "48081JEAYW07ET")
+
+    let wifiOnly = """
+    List of devices attached
+    5C020DLCH0007Q\tdevice
+    adb-48081JEAYW07ET-K6BYwT._adb-tls-connect._tcp\tdevice
+    """
+    #expect(
+        ScrcpySession.matchOnlineSerial(in: wifiOnly, preferred: "48081JEAYW07ET", hardwareSerial: "48081JEAYW07ET")
+            == "adb-48081JEAYW07ET-K6BYwT._adb-tls-connect._tcp"
+    )
+
+    let usbOnly = """
+    List of devices attached
+    48081JEAYW07ET\tdevice
+    """
+    #expect(
+        ScrcpySession.matchOnlineSerial(
+            in: usbOnly,
+            preferred: "adb-48081JEAYW07ET-K6BYwT._adb-tls-connect._tcp",
+            hardwareSerial: "48081JEAYW07ET"
+        ) == "48081JEAYW07ET"
+    )
+}

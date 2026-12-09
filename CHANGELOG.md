@@ -11,13 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Wear OS watch support: pair a watch wirelessly by code or over USB, mirror its round display with mouse control, open it side by side with an Android phone, and configure dedicated Watch height and Watch title settings.
 - First-class agent support for AI-assisted QA: Twin now gives AI agents direct control over your mirrored devices (Android phone, Wear OS watch, and iPhone) with a cyan touch indicator on screen, a human-versus-agent action trace, isolated QA sessions with logs and settled screenshots, live UI trees (`twin ui`), and reactive waiting (`twin wait`, `twin events`) so agents don't need polling on a timer when pairing with you, controlled by the "Agents control devices" setting (on by default).
 - Holding `⌘` now peeks the bottom capture bar alongside the top title bar so capture controls stay reachable from anywhere in the window.
+- Automatic wireless reconnect via Bonjour discovery ("Auto-reconnect wireless", on by default) with a compact link button to connect nearby or offline Wi-Fi Android phones and Wear OS watches, plus ADB server health checks and one-click Restart ADB.
 
 ### Changed
+- Renamed the `Pair` tab to `Connect` ("Connect Android") with an overview for pairing Android phones and Wear OS watches over Wi-Fi, connecting nearby wireless devices, checking ADB and macOS Local Network health, and restarting ADB.
 - Mirror window titles default to each connected device's own name when left empty, while preserving any custom title you set (including `Android`, `Watch`, or `iPhone`).
 - Renamed Settings layout fields to "Phone height", "Watch height", and "Gap between screens", and replaced middot setup status text with larger bare checkmarks (green when ready, muted gray when missing) and right-aligned detail text.
 - Added `watch` as a direct target for `twin shot` and `twin record`, saved baseline screenshots immediately on `twin session start`, auto-woke idle Wear OS displays before agent touch input, filtered out top-bar/watch clock ticks from screen-change watching, aligned trace timestamps to local time, and made session log tails auto-reconnect across brief USB or Wi-Fi drops.
 
 ### Fixed
+- Prevent duplicate mirror windows by closing any untracked live `Twin Mirror` window holding the same device before opening a new one, and let Android mirror panes follow a device across USB and Wi-Fi reconnects instead of stranding a pane.
+- Declare macOS Local Network usage and ADB Bonjour services in `Twin.app`'s `Info.plist` so wireless ADB stays permitted across app rebuilds.
 - Keep the capture bar open when moving the pointer across the transparent cutout beside a round watch pane in Side by side.
 - Prevent macOS App Nap from suspending Twin Mirror during recordings and show an amber paused state in the capture bar and outer ring when a recording is paused.
 

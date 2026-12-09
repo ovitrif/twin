@@ -345,15 +345,17 @@ public final class PairDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return [] }
             var sources: [CapturedPhone] = []
             if self.pair.showsAndroid {
+                let id = (self.androidSource as? ScrcpySource)?.activeSerial ?? self.options.serial
                 sources.append(CapturedPhone(side: .android, view: self.pair.android, title: self.options.androidTitle,
                                              scale: 1, cornerRatio: self.options.round ? 0.5 : nil,
-                                             deviceId: self.options.serial))
+                                             deviceId: id))
             }
             if self.pair.showsIPhone {
+                let id = (self.iphoneSource as? ScrcpySource)?.activeSerial ?? self.options.secondSerial ?? self.options.udid
                 sources.append(CapturedPhone(side: .iphone, view: self.pair.iphone, title: self.options.iphoneTitle,
                                              scale: self.options.secondScale,
                                              cornerRatio: self.options.secondRound ? 0.5 : nil,
-                                             deviceId: self.options.secondSerial ?? self.options.udid))
+                                             deviceId: id))
             }
             return sources
         }, gapRatio: { [weak self] in

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use eframe::egui::Context;
 use twin_core::adb::{self, Adb, AndroidDeviceMeta};
 use twin_core::dmb::{Dmb, Iphone, PairOptions};
+use twin_core::dnssd::{self, DiscoveredConnectDevice};
 use twin_core::emulator::{self, Emulator};
 use twin_core::pairing::{self, PairingCandidate};
 use twin_core::pairing_flow::{
@@ -68,6 +69,23 @@ impl AvdInfo {
     }
 }
 
+/// Health of the local ADB daemon and wireless discovery path.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AdbHealth {
+    /// Number of running `adb ... fork-server` processes (>1 causes USB contention)
+    pub server_count: usize,
+    /// Bonjour sees paired wireless devices while `adb mdns services` returned none
+    pub mdns_wedged: bool,
+    /// `adb connect` hit "No route to host" (macOS Local Network permission revoked)
+    pub local_network_blocked: bool,
+}
+
+impl AdbHealth {
+    pub fn has_issue(&self) -> bool {
+        self.server_count > 1 || self.mdns_wedged || self.local_network_blocked
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     pub emulator: ToolInfo,
@@ -76,6 +94,9 @@ pub struct Snapshot {
     /// Xcode's devicectl and CoreDevice, which iPhone mirroring needs
     pub xcode: ToolInfo,
     pub devices: Vec<DeviceInfo>,
+    /// Paired Android phones and Wear OS watches advertising wireless debugging via Bonjour
+    pub nearby_wireless: Vec<DiscoveredConnectDevice>,
+    pub adb_health: AdbHealth,
     pub avds: Vec<AvdInfo>,
     /// iPhones on USB, when dmb is installed.
     pub iphones: Vec<Iphone>,
@@ -145,6 +166,16 @@ pub struct Shared {
     refresh: RefreshQueue,
     /// The slow iPhone and simulator lookups of a refresh are still running
     apple_lookup_running: bool,
+    /// The Bonjour wireless discovery and ADB health probe is running
+    wireless_lookup_running: bool,
+    /// Mirrors `Settings::auto_reconnect`: auto-connect discovered Bonjour Wi-Fi devices
+    pub auto_reconnect: bool,
+    /// Wireless endpoints/serials currently connecting or reconnecting
+    pub connecting_wireless: HashSet<String>,
+    /// Whether an ADB server restart is currently in progress
+    pub restarting_adb: bool,
+    /// Set when `adb connect` hits "No route to host" (macOS Local Network revoked)
+    pub local_network_blocked: bool,
     pub logs: Vec<String>,
     /// Counts lines logged, so a view of the logs knows when it is stale
     pub logs_written: u64,
@@ -301,7 +332,7 @@ fn refresh_guard(shared: Arc<Mutex<Shared>>, ctx: Context) -> OnDrop<impl FnOnce
 }
 
 pub fn refresh_status(shared: Arc<Mutex<Shared>>, ctx: Context) {
-    let (avd_generation, lookup_apple) = {
+    let (avd_generation, lookup_apple, lookup_wireless, auto_reconnect) = {
         let mut state = shared.lock().unwrap();
         if state.pairing_busy() || !state.refresh.request(true) {
             return;
@@ -309,7 +340,13 @@ pub fn refresh_status(shared: Arc<Mutex<Shared>>, ctx: Context) {
         // A lookup still running from an earlier refresh fills in for this
         // one too, rather than starting another dmb
         let lookup_apple = !std::mem::replace(&mut state.apple_lookup_running, true);
-        (state.avd_generation, lookup_apple)
+        let lookup_wireless = !std::mem::replace(&mut state.wireless_lookup_running, true);
+        (
+            state.avd_generation,
+            lookup_apple,
+            lookup_wireless,
+            state.auto_reconnect,
+        )
     };
     ctx.request_repaint();
 
@@ -324,7 +361,30 @@ pub fn refresh_status(shared: Arc<Mutex<Shared>>, ctx: Context) {
                     .apple_lookup_running = false;
             }))
         });
-        let (mut snapshot, lookups) = collect_snapshot(lookup_apple);
+        let (mut snapshot, lookups, adb_mdns_count) = collect_snapshot(lookup_apple);
+        if lookup_wireless {
+            let shared_w = shared.clone();
+            let ctx_w = ctx.clone();
+            let ready_devices = snapshot.devices.clone();
+            thread::spawn(move || {
+                let _wireless_done = OnDrop(Some({
+                    let shared = shared_w.clone();
+                    move || {
+                        shared
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .wireless_lookup_running = false;
+                    }
+                }));
+                probe_wireless_and_health(
+                    shared_w,
+                    ctx_w,
+                    ready_devices,
+                    adb_mdns_count,
+                    auto_reconnect,
+                );
+            });
+        }
         if lookups.as_ref().is_some_and(|lookups| !lookups.finished()) {
             std::thread::sleep(Duration::from_millis(300));
         }
@@ -332,6 +392,11 @@ pub fn refresh_status(shared: Arc<Mutex<Shared>>, ctx: Context) {
             Some(lookups) if lookups.finished() => {
                 let (iphones, simulators) = lookups.join();
                 let mut state = shared.lock().unwrap();
+                if let Some(current) = &state.snapshot {
+                    snapshot.nearby_wireless = current.nearby_wireless.clone();
+                    snapshot.adb_health = current.adb_health.clone();
+                }
+                snapshot.adb_health.local_network_blocked |= state.local_network_blocked;
                 publish_snapshot(&mut state, snapshot, avd_generation);
                 merge_apple_lookups(&mut state, iphones, simulators);
                 drop(state);
@@ -346,7 +411,10 @@ pub fn refresh_status(shared: Arc<Mutex<Shared>>, ctx: Context) {
         if let Some(current) = &state.snapshot {
             snapshot.iphones = current.iphones.clone();
             snapshot.simulators = current.simulators.clone();
+            snapshot.nearby_wireless = current.nearby_wireless.clone();
+            snapshot.adb_health = current.adb_health.clone();
         }
+        snapshot.adb_health.local_network_blocked |= state.local_network_blocked;
         publish_snapshot(&mut state, snapshot, avd_generation);
         drop(state);
         ctx.request_repaint();
@@ -528,7 +596,7 @@ impl AppleLookups {
 /// Everything adb and the emulator know, with iPhones and simulators still
 /// being looked up when `lookup_apple` asks; they fill in when
 /// `AppleLookups` finishes
-fn collect_snapshot(lookup_apple: bool) -> (Snapshot, Option<AppleLookups>) {
+fn collect_snapshot(lookup_apple: bool) -> (Snapshot, Option<AppleLookups>, usize) {
     // iPhones and simulators come from Xcode's tools, which can be slow;
     // ask them alongside adb rather than after it
     let xcode = xcode_info();
@@ -624,7 +692,7 @@ fn collect_snapshot(lookup_apple: bool) -> (Snapshot, Option<AppleLookups>) {
         Err(_) => scrcpy_info(),
     };
 
-    let (devices, running_avds) = adb_handle
+    let (devices, running_avds, adb_mdns_count) = adb_handle
         .as_ref()
         .ok()
         .filter(|_| adb_info.available)
@@ -641,6 +709,7 @@ fn collect_snapshot(lookup_apple: bool) -> (Snapshot, Option<AppleLookups>) {
                 })
                 .collect::<HashMap<_, _>>();
             let services = adb.mdns_services().unwrap_or_default();
+            let mdns_count = services.len();
             let devices: Vec<_> = adb::dedupe_ready_devices(devices, &services)
                 .into_iter()
                 .map(|device| {
@@ -673,7 +742,7 @@ fn collect_snapshot(lookup_apple: bool) -> (Snapshot, Option<AppleLookups>) {
                 })
                 .collect();
 
-            Some((devices, running_avds))
+            Some((devices, running_avds, mdns_count))
         })
         .unwrap_or_default();
     let avds = avd_rows(avds, &devices, &running_avds);
@@ -687,11 +756,14 @@ fn collect_snapshot(lookup_apple: bool) -> (Snapshot, Option<AppleLookups>) {
             mirror: mirror_info,
             xcode,
             devices,
+            nearby_wireless: Vec::new(),
+            adb_health: AdbHealth::default(),
             avds,
             iphones: Vec::new(),
             simulators: Vec::new(),
         },
         lookups,
+        adb_mdns_count,
     )
 }
 
@@ -1090,6 +1162,446 @@ pub(crate) fn effective_mirror_options(
     pair_options
 }
 
+/// Cooldown so automatic Bonjour reconnects do not hammer a sleeping or unpaired device.
+static AUTO_CONNECT_COOLDOWN: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+const AUTO_CONNECT_INTERVAL: Duration = Duration::from_secs(30);
+
+fn hardware_serial_key(serial: &str) -> String {
+    dnssd::hardware_serial_from_instance(serial).unwrap_or_else(|| serial.to_string())
+}
+
+fn device_already_online(dev: &DiscoveredConnectDevice, devices: &[DeviceInfo]) -> bool {
+    let hw = dev.hardware_serial.as_deref();
+    devices.iter().any(|d| {
+        if !d.ready {
+            return false;
+        }
+        if d.serial == dev.endpoint || d.serial.starts_with(&dev.instance) {
+            return true;
+        }
+        if let Some(hw) = hw {
+            return hardware_serial_key(&d.serial) == hw;
+        }
+        false
+    })
+}
+
+fn count_adb_fork_servers() -> usize {
+    #[cfg(unix)]
+    {
+        Command::new("pgrep")
+            .args(["-f", "adb .*fork-server"])
+            .stdin(Stdio::null())
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| {
+                String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+    #[cfg(not(unix))]
+    {
+        0
+    }
+}
+
+fn matching_offline_wireless_serial(
+    dev: &DiscoveredConnectDevice,
+    devices: &[DeviceInfo],
+) -> Option<String> {
+    let hw = dev.hardware_serial.as_deref();
+    devices.iter().find_map(|d| {
+        if d.ready || !d.wireless {
+            return None;
+        }
+        let matches = d.serial == dev.endpoint
+            || d.serial.starts_with(&dev.instance)
+            || hw.is_some_and(|hw| hardware_serial_key(&d.serial) == hw);
+        matches.then(|| d.serial.clone())
+    })
+}
+
+fn probe_wireless_and_health(
+    shared: Arc<Mutex<Shared>>,
+    ctx: Context,
+    devices: Vec<DeviceInfo>,
+    adb_mdns_count: usize,
+    auto_reconnect: bool,
+) {
+    let server_count = count_adb_fork_servers();
+    let discovered =
+        dnssd::discover_connect_devices(Duration::from_millis(1000)).unwrap_or_default();
+    let unconnected: Vec<DiscoveredConnectDevice> = discovered
+        .iter()
+        .filter(|dev| !device_already_online(dev, &devices))
+        .cloned()
+        .collect();
+    // Skip displaying a nearby row if the same device already appears as an offline
+    // wireless row (which carries its own Link reconnect button).
+    let nearby_to_display: Vec<DiscoveredConnectDevice> = unconnected
+        .iter()
+        .filter(|dev| matching_offline_wireless_serial(dev, &devices).is_none())
+        .cloned()
+        .collect();
+    let mdns_wedged = !unconnected.is_empty() && adb_mdns_count == 0;
+
+    let mut did_connect = false;
+    let mut blocked = false;
+    if auto_reconnect && !unconnected.is_empty() {
+        let now = Instant::now();
+        let to_try: Vec<DiscoveredConnectDevice> = {
+            let mut guard = AUTO_CONNECT_COOLDOWN.lock().unwrap();
+            let map = guard.get_or_insert_with(HashMap::new);
+            unconnected
+                .iter()
+                .filter(|dev| {
+                    map.get(&dev.endpoint)
+                        .is_none_or(|last| now.duration_since(*last) >= AUTO_CONNECT_INTERVAL)
+                })
+                .cloned()
+                .collect()
+        };
+        if !to_try.is_empty() {
+            let _adb_work = ADB_WORK_LOCK.lock().unwrap();
+            if let Ok(adb) = Adb::resolve(None) {
+                for dev in to_try {
+                    {
+                        let mut guard = AUTO_CONNECT_COOLDOWN.lock().unwrap();
+                        guard
+                            .get_or_insert_with(HashMap::new)
+                            .insert(dev.endpoint.clone(), Instant::now());
+                    }
+                    if let Some(stale) = matching_offline_wireless_serial(&dev, &devices) {
+                        let _ = adb.disconnect(&stale);
+                    }
+                    match adb.connect(&dev.endpoint) {
+                        Ok(out) => {
+                            let combined = out.combined_output().to_ascii_lowercase();
+                            if combined.contains("connected to") {
+                                did_connect = true;
+                                shared
+                                    .lock()
+                                    .unwrap()
+                                    .log(format!("Auto-connected {} ({})", dev.name, dev.endpoint));
+                            } else if combined.contains("no route to host") {
+                                blocked = true;
+                            }
+                        }
+                        Err(error) => {
+                            if format!("{error:#}")
+                                .to_ascii_lowercase()
+                                .contains("no route to host")
+                            {
+                                blocked = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    {
+        let mut state = shared.lock().unwrap();
+        if blocked {
+            state.local_network_blocked = true;
+        }
+        let local_network_blocked = state.local_network_blocked;
+        if let Some(snapshot) = state.snapshot.as_mut() {
+            snapshot.nearby_wireless = nearby_to_display;
+            snapshot.adb_health = AdbHealth {
+                server_count,
+                mdns_wedged,
+                local_network_blocked,
+            };
+        }
+    }
+    ctx.request_repaint();
+
+    if did_connect {
+        refresh_status(shared, ctx);
+    }
+}
+
+/// Connects a nearby Bonjour wireless device or reconnects an offline wireless row.
+pub fn connect_wireless(
+    shared: Arc<Mutex<Shared>>,
+    ctx: Context,
+    endpoint_or_serial: String,
+    stale_serial: Option<String>,
+    name: String,
+) {
+    let key = stale_serial
+        .clone()
+        .unwrap_or_else(|| endpoint_or_serial.clone());
+    {
+        let mut state = shared.lock().unwrap();
+        if !state.connecting_wireless.insert(key.clone()) {
+            return;
+        }
+        state.log(format!("Connecting {name} over Wi-Fi…"));
+    }
+    ctx.request_repaint();
+
+    thread::spawn(move || {
+        let _done = OnDrop(Some({
+            let shared = shared.clone();
+            let key = key.clone();
+            let ctx = ctx.clone();
+            move || {
+                shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .connecting_wireless
+                    .remove(&key);
+                ctx.request_repaint();
+            }
+        }));
+
+        let target = if let Some(stale) = stale_serial.as_deref() {
+            let hw = hardware_serial_key(stale);
+            dnssd::discover_connect_devices(Duration::from_millis(1200))
+                .ok()
+                .and_then(|list| {
+                    list.into_iter().find(|d| {
+                        d.hardware_serial.as_deref() == Some(hw.as_str())
+                            || d.endpoint == endpoint_or_serial
+                    })
+                })
+                .map(|d| d.endpoint)
+                .unwrap_or_else(|| endpoint_or_serial.clone())
+        } else {
+            endpoint_or_serial.clone()
+        };
+
+        let result = {
+            let _adb_work = ADB_WORK_LOCK.lock().unwrap();
+            Adb::resolve(None).and_then(|adb| {
+                if let Some(stale) = stale_serial.as_deref() {
+                    let _ = adb.disconnect(stale);
+                }
+                adb.connect(&target)
+            })
+        };
+
+        {
+            let mut state = shared.lock().unwrap();
+            match result {
+                Ok(out) => {
+                    let text = out.combined_output();
+                    let lower = text.to_ascii_lowercase();
+                    if lower.contains("connected to") {
+                        state.local_network_blocked = false;
+                        state.log(format!("Connected {name} ({target})"));
+                    } else if lower.contains("no route to host") {
+                        state.local_network_blocked = true;
+                        state.log(format!(
+                            "Connect {name} blocked on local network (No route to host) — try Restart ADB or check macOS Local Network permission"
+                        ));
+                    } else {
+                        state.log(format!("Connect {name}: {}", text.trim()));
+                    }
+                }
+                Err(error) => {
+                    let msg = format!("{error:#}");
+                    if msg.to_ascii_lowercase().contains("no route to host") {
+                        state.local_network_blocked = true;
+                    }
+                    state.log(format!("Connect {name} failed: {msg}"));
+                }
+            }
+        }
+        ctx.request_repaint();
+        refresh_status(shared, ctx);
+    });
+}
+
+/// Restarts the local ADB server (and clears any stray duplicate ADB servers),
+/// then refreshes device discovery and wireless auto-reconnect.
+pub fn restart_adb(shared: Arc<Mutex<Shared>>, ctx: Context) {
+    {
+        let mut state = shared.lock().unwrap();
+        if state.restarting_adb {
+            return;
+        }
+        state.restarting_adb = true;
+        state.local_network_blocked = false;
+        state.log("Restarting ADB server…");
+    }
+    ctx.request_repaint();
+
+    thread::spawn(move || {
+        let _done = OnDrop(Some({
+            let shared = shared.clone();
+            let ctx = ctx.clone();
+            move || {
+                shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .restarting_adb = false;
+                ctx.request_repaint();
+            }
+        }));
+
+        {
+            let mut guard = AUTO_CONNECT_COOLDOWN.lock().unwrap();
+            if let Some(map) = guard.as_mut() {
+                map.clear();
+            }
+        }
+
+        let result = {
+            let _adb_work = ADB_WORK_LOCK.lock().unwrap();
+            Adb::resolve(None).and_then(|adb| {
+                let _ = adb.reset_server();
+                #[cfg(unix)]
+                {
+                    let _ = Command::new("pkill")
+                        .args(["-f", "adb .*fork-server"])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+                thread::sleep(Duration::from_millis(250));
+                adb.start_server()
+            })
+        };
+
+        {
+            let mut state = shared.lock().unwrap();
+            match result {
+                Ok(_) => state.log("Restarted ADB server"),
+                Err(error) => state.log(format!("ADB restart failed: {error:#}")),
+            }
+        }
+        ctx.request_repaint();
+        refresh_status(shared, ctx);
+    });
+}
+
+fn tracked_mirror_pids(state: &Shared) -> Vec<u32> {
+    let mut pids: Vec<u32> = state.mirrors.values().map(Child::id).collect();
+    if let Some(pair) = &state.pair {
+        pids.push(pair.child.id());
+    }
+    pids
+}
+
+/// Parses `(pid, device_ids)` from Twin Mirror's `ok {"devices":[...],"pid":123,...}` reply.
+fn parse_mirror_info_reply(reply: &str) -> Option<(u32, Vec<String>)> {
+    let json = reply.trim().strip_prefix("ok ")?;
+    let pid = json
+        .split("\"pid\":")
+        .nth(1)?
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<String>()
+        .parse::<u32>()
+        .ok()?;
+    let mut ids = Vec::new();
+    let mut rest = json;
+    while let Some((_, after)) = rest.split_once("\"id\":\"") {
+        if let Some((id, tail)) = after.split_once('"') {
+            ids.push(id.to_string());
+            rest = tail;
+        } else {
+            break;
+        }
+    }
+    Some((pid, ids))
+}
+
+/// Closes any untracked Twin Mirror windows (e.g., started from CLI or a previous
+/// session) already mirroring one of `target_ids`, preventing duplicate windows.
+fn close_untracked_mirrors_for(target_ids: &[&str], tracked_pids: &[u32]) {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::net::UnixStream;
+
+        let Some(home) = std::env::var_os("HOME") else {
+            return;
+        };
+        let folder = std::path::PathBuf::from(home).join(".local/state/twin");
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            return;
+        };
+        let target_keys: HashSet<String> = target_ids
+            .iter()
+            .map(|id| hardware_serial_key(id))
+            .collect();
+        let mut closed_pids = Vec::new();
+
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !(name.starts_with("capture-") && name.ends_with(".sock")) {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(mut stream) = UnixStream::connect(&path) else {
+                continue;
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(800)));
+            if stream.write_all(b"info\n").is_err() {
+                continue;
+            }
+            let mut reply = String::new();
+            if BufReader::new(stream).read_line(&mut reply).is_err() {
+                continue;
+            }
+            let Some((pid, ids)) = parse_mirror_info_reply(&reply) else {
+                continue;
+            };
+            if tracked_pids.contains(&pid) {
+                continue;
+            }
+            let overlaps = ids.iter().any(|id| {
+                target_ids.contains(&id.as_str()) || target_keys.contains(&hardware_serial_key(id))
+            });
+            if overlaps {
+                let _ = Command::new("kill")
+                    .args(["-TERM", &pid.to_string()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+                closed_pids.push(pid);
+            }
+        }
+
+        if !closed_pids.is_empty() {
+            let deadline = Instant::now() + Duration::from_millis(800);
+            while Instant::now() < deadline {
+                let any_alive = closed_pids.iter().any(|pid| {
+                    Command::new("kill")
+                        .args(["-0", &pid.to_string()])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status()
+                        .is_ok_and(|s| s.success())
+                });
+                if !any_alive {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(40));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (target_ids, tracked_pids);
+    }
+}
+
+/// Starts mirroring an Android device.
 pub fn start_mirror(
     shared: Arc<Mutex<Shared>>,
     ctx: Context,
@@ -1110,14 +1622,14 @@ pub fn start_mirror(
         let _spawn = MIRROR_SPAWN_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !shared
-            .lock()
-            .unwrap()
-            .starting_mirrors
-            .contains(&mirror_key)
-        {
-            return;
-        }
+        let tracked_pids = {
+            let state = shared.lock().unwrap();
+            if !state.starting_mirrors.contains(&mirror_key) {
+                return;
+            }
+            tracked_mirror_pids(&state)
+        };
+        close_untracked_mirrors_for(&[device.serial.as_str()], &tracked_pids);
         // Twin Mirror's own scrcpy client when Twin.app is installed; a
         // scrcpy on PATH otherwise (a dev build)
         let result = match Dmb::resolve() {
@@ -1234,14 +1746,14 @@ pub fn start_iphone_mirror(
         let _spawn = MIRROR_SPAWN_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !shared
-            .lock()
-            .unwrap()
-            .starting_mirrors
-            .contains(&mirror_key)
-        {
-            return;
-        }
+        let tracked_pids = {
+            let state = shared.lock().unwrap();
+            if !state.starting_mirrors.contains(&mirror_key) {
+                return;
+            }
+            tracked_mirror_pids(&state)
+        };
+        close_untracked_mirrors_for(&[iphone.udid.as_str()], &tracked_pids);
         let result = Dmb::resolve()
             .and_then(|dmb| dmb.spawn_mirror(&iphone.udid, height, &title, touch_pointer, on_top))
             .map(|child| (child, Vec::new()));
@@ -1290,7 +1802,8 @@ pub fn start_pair(
     let keys = [device.mirror_key.clone(), iphone_mirror_key(&iphone)];
     let pair_id = iphone.udid.clone();
     let label = format!("{} and {}", device.name, iphone.name);
-    spawn_pair_window(shared, ctx, keys, pair_id, label, move |dmb| {
+    let target_ids = vec![device.serial.clone(), iphone.udid.clone()];
+    spawn_pair_window(shared, ctx, keys, pair_id, label, target_ids, move |dmb| {
         dmb.spawn_pair(&device.serial, &iphone.udid, &options)
     });
 }
@@ -1309,7 +1822,8 @@ pub fn start_watch_pair(
     let keys = [phone.mirror_key.clone(), watch.mirror_key.clone()];
     let pair_id = watch.serial.clone();
     let label = format!("{} and {}", phone.name, watch.name);
-    spawn_pair_window(shared, ctx, keys, pair_id, label, move |dmb| {
+    let target_ids = vec![phone.serial.clone(), watch.serial.clone()];
+    spawn_pair_window(shared, ctx, keys, pair_id, label, target_ids, move |dmb| {
         dmb.spawn_android_pair(&phone.serial, &watch.serial, &options)
     });
 }
@@ -1320,6 +1834,7 @@ fn spawn_pair_window(
     keys: [String; 2],
     pair_id: String,
     label: String,
+    target_ids: Vec<String>,
     spawn: impl FnOnce(Dmb) -> anyhow::Result<Child> + Send + 'static,
 ) {
     let Some((start_id, replaced)) = begin_pair_start(&mut shared.lock().unwrap(), keys.clone())
@@ -1334,9 +1849,15 @@ fn spawn_pair_window(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         stop_children_gracefully(replaced);
         // Stop both (or a stop + restart) while replaced solo windows closed cancels this start
-        if !pair_start_still_wanted(&shared.lock().unwrap(), start_id) {
-            return;
-        }
+        let tracked_pids = {
+            let state = shared.lock().unwrap();
+            if !pair_start_still_wanted(&state, start_id) {
+                return;
+            }
+            tracked_mirror_pids(&state)
+        };
+        let target_refs: Vec<&str> = target_ids.iter().map(String::as_str).collect();
+        close_untracked_mirrors_for(&target_refs, &tracked_pids);
         let result = Dmb::resolve().and_then(spawn);
         let mut state = shared.lock().unwrap();
         // Stop both, pressed while it opened, cleared the start
@@ -2239,6 +2760,8 @@ mod tests {
                     mirror: tool.clone(),
                     xcode: tool.clone(),
                     devices: vec![],
+                    nearby_wireless: vec![],
+                    adb_health: AdbHealth::default(),
                     avds: vec![AvdInfo {
                         name: "Pixel_9a".to_string(),
                         device,
@@ -2378,6 +2901,8 @@ mod tests {
             mirror: tool(),
             xcode: tool(),
             devices,
+            nearby_wireless: vec![],
+            adb_health: AdbHealth::default(),
             avds,
             iphones: vec![],
             simulators: vec![],
@@ -2770,6 +3295,47 @@ mod tests {
         assert!(!has_ready_adb_device(&[]));
         assert!(!has_ready_adb_device(std::slice::from_ref(&offline)));
         assert!(has_ready_adb_device(&[offline, ready]));
+    }
+
+    #[test]
+    fn parses_live_mirror_info_reply_for_duplicate_window_guard() {
+        let reply = r#"ok {"devices":[{"id":"48081JEAYW07ET","isWatch":true,"kind":"watch","side":"android","title":"Pixel Watch 3"},{"id":"adb-5C020DLCH0007Q-abc._adb-tls-connect._tcp","isWatch":false,"kind":"android","side":"android","title":"Pixel 10 Pro"}],"inputAllowed":true,"namedSession":false,"pid":13651}"#;
+        let (pid, ids) = parse_mirror_info_reply(reply).expect("info reply should parse");
+        assert_eq!(pid, 13651);
+        assert_eq!(
+            ids,
+            vec![
+                "48081JEAYW07ET".to_string(),
+                "adb-5C020DLCH0007Q-abc._adb-tls-connect._tcp".to_string(),
+            ]
+        );
+        assert!(parse_mirror_info_reply("error unknown command").is_none());
+    }
+
+    #[test]
+    fn nearby_bonjour_device_detects_matching_online_usb_or_wifi_serial() {
+        let usb_watch = device_info("48081JEAYW07ET", false, true);
+        let offline_wifi_watch = DeviceInfo {
+            serial: "adb-48081JEAYW07ET-K6BYwT._adb-tls-connect._tcp".to_string(),
+            mirror_key: "adb-48081JEAYW07ET-K6BYwT._adb-tls-connect._tcp".to_string(),
+            name: "Pixel Watch 3".to_string(),
+            ready: false,
+            state: "offline".to_string(),
+            is_emulator: false,
+            is_watch: true,
+            android_version: String::new(),
+            wireless: true,
+        };
+        let discovered = DiscoveredConnectDevice {
+            instance: "adb-48081JEAYW07ET-K6BYwT".to_string(),
+            hardware_serial: Some("48081JEAYW07ET".to_string()),
+            endpoint: "192.168.68.70:43683".to_string(),
+            name: "Pixel Watch 3".to_string(),
+            is_watch: true,
+        };
+
+        assert!(device_already_online(&discovered, &[usb_watch]));
+        assert!(!device_already_online(&discovered, &[offline_wifi_watch]));
     }
 
     fn mdns_connect_service(instance: &str, address: &str) -> adb::MdnsService {

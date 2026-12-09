@@ -151,6 +151,7 @@ pub enum Glyph {
     Bin,
     Wifi,
     Usb,
+    Link,
     Show,
     Refresh,
     /// A window with a sidebar: Open as window
@@ -246,6 +247,35 @@ pub fn paint_glyph(painter: &Painter, rect: Rect, glyph: Glyph, color: Color32) 
                 StrokeKind::Middle,
             );
             polyline(&[at(8.0, 12.0), at(16.0, 12.0)], 1.8);
+        }
+        Glyph::Link => {
+            use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4};
+            // Two open chain links angled at -45° with a short joining bar
+            let s = FRAC_1_SQRT_2;
+            let r = 3.0_f32;
+            let d = 4.3_f32;
+            let leg = 1.8_f32;
+            let (c1x, c1y) = (12.0 + d * s, 12.0 - d * s);
+            let mut upper = Vec::with_capacity(27);
+            upper.push(at(c1x - r * s - leg * s, c1y - r * s + leg * s));
+            upper.extend(arc(c1x, c1y, r, -3.0 * FRAC_PI_4, FRAC_PI_4));
+            upper.push(at(c1x + r * s - leg * s, c1y + r * s + leg * s));
+            polyline(&upper, 2.0);
+
+            let (c2x, c2y) = (12.0 - d * s, 12.0 + d * s);
+            let mut lower = Vec::with_capacity(27);
+            lower.push(at(c2x + r * s + leg * s, c2y + r * s - leg * s));
+            lower.extend(arc(c2x, c2y, r, FRAC_PI_4, 5.0 * FRAC_PI_4));
+            lower.push(at(c2x - r * s + leg * s, c2y - r * s - leg * s));
+            polyline(&lower, 2.0);
+
+            polyline(
+                &[
+                    at(12.0 - 2.2 * s, 12.0 + 2.2 * s),
+                    at(12.0 + 2.2 * s, 12.0 - 2.2 * s),
+                ],
+                2.0,
+            );
         }
         Glyph::Android => {
             let mut head = arc(

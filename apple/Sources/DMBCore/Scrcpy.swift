@@ -297,6 +297,51 @@ public final class ScrcpySession {
         return candidates
     }
 
+    /// Extracts the stable hardware serial from a USB serial (`48081JEAYW07ET`)
+    /// or a wireless TLS mDNS serial (`adb-48081JEAYW07ET-K6BYwT._adb-tls-connect._tcp`).
+    public static func hardwareSerial(from serial: String) -> String {
+        guard serial.hasPrefix("adb-") else { return serial }
+        let rest = serial.dropFirst(4)
+        if let dash = rest.firstIndex(of: "-"), dash > rest.startIndex {
+            return String(rest[..<dash])
+        }
+        return serial
+    }
+
+    /// Picks the online ADB serial matching `preferred` or `hardwareSerial` from `adb devices` output,
+    /// allowing an open mirror pane to follow a device seamlessly across USB <-> Wi-Fi transport switches.
+    public static func matchOnlineSerial(in adbDevicesOutput: String, preferred: String, hardwareSerial: String) -> String? {
+        var exact: String?
+        var usb: String?
+        var wifi: String?
+        let wifiPrefix = "adb-\(hardwareSerial)-"
+        for line in adbDevicesOutput.split(separator: "\n") {
+            let cols = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            guard cols.count >= 2, cols[1] == "device" else { continue }
+            let s = String(cols[0])
+            if s == preferred { exact = s }
+            if s == hardwareSerial { usb = s }
+            if s.hasPrefix(wifiPrefix) { wifi = s }
+        }
+        return exact ?? usb ?? wifi
+    }
+
+    /// Resolves the currently online serial for a device across USB and Wi-Fi TLS transports.
+    public static func resolveOnlineSerial(adb: String, preferred: String, hardwareSerial: String) -> String? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: adb)
+        p.arguments = ["devices"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { return nil }
+        let text = String(decoding: data, as: UTF8.self)
+        return matchOnlineSerial(in: text, preferred: preferred, hardwareSerial: hardwareSerial)
+    }
+
     /// Fast check that `serial` is online in adb before pushing scrcpy-server
     public static func isDeviceReady(adb: String, serial: String) -> Bool {
         let p = Process()
