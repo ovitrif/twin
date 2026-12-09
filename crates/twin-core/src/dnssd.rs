@@ -36,6 +36,37 @@ pub fn discover_pairing_endpoint(instance: &str, timeout: Duration) -> Result<Op
     Ok(Some(format!("{host}:{}", service.port)))
 }
 
+/// All devices currently advertising wireless debugging pairing via Bonjour, as
+/// `(instance, "host:port")` pairs. Used to prefill code-based pairing (Wear OS
+/// watches and Android phones showing a 6-digit pairing code).
+pub fn discover_pairing_endpoints(timeout: Duration) -> Result<Vec<(String, String)>> {
+    if !AVAILABLE {
+        return Ok(Vec::new());
+    }
+
+    let browse_timeout = timeout.min(Duration::from_secs(2));
+    let resolve_timeout = timeout.min(Duration::from_secs(2));
+    let instances = browse_instances(PAIRING_SERVICE_TYPE, browse_timeout)?;
+    let mut endpoints = Vec::new();
+
+    for instance in instances {
+        let Some(service) = resolve_instance(&instance, PAIRING_SERVICE_TYPE, resolve_timeout)?
+        else {
+            continue;
+        };
+
+        let host = resolve_host_to_ipv4(&service.host, resolve_timeout)?
+            .unwrap_or_else(|| normalize_dns_name(&service.host));
+        let endpoint = format!("{host}:{}", service.port);
+
+        if !endpoints.iter().any(|(_, existing)| existing == &endpoint) {
+            endpoints.push((instance, endpoint));
+        }
+    }
+
+    Ok(endpoints)
+}
+
 pub fn discover_connect_endpoints(pairing_address: &str, timeout: Duration) -> Result<Vec<String>> {
     if !AVAILABLE {
         return Ok(Vec::new());
@@ -66,11 +97,13 @@ pub fn discover_connect_endpoints(pairing_address: &str, timeout: Duration) -> R
 }
 
 fn browse_connect_instances(timeout: Duration) -> Result<Vec<String>> {
+    browse_instances(CONNECT_SERVICE_TYPE, timeout)
+}
+
+fn browse_instances(service_type: &str, timeout: Duration) -> Result<Vec<String>> {
     // Browsing has no last answer to wait for: it runs the whole time
-    let output = run_dns_sd_until(["-B", CONNECT_SERVICE_TYPE, LOCAL_DOMAIN], timeout, |_| {
-        false
-    })?;
-    Ok(parse_browse_instances(&output))
+    let output = run_dns_sd_until(["-B", service_type, LOCAL_DOMAIN], timeout, |_| false)?;
+    Ok(parse_browse_instances_for(&output, service_type))
 }
 
 fn resolve_instance(
@@ -155,7 +188,12 @@ fn collect_until(
     }
 }
 
+#[cfg(test)]
 fn parse_browse_instances(output: &str) -> Vec<String> {
+    parse_browse_instances_for(output, CONNECT_SERVICE_TYPE)
+}
+
+fn parse_browse_instances_for(output: &str, service_type: &str) -> Vec<String> {
     let mut instances = Vec::new();
 
     for line in output.lines() {
@@ -166,7 +204,7 @@ fn parse_browse_instances(output: &str) -> Vec<String> {
             continue;
         }
 
-        let Some((_before, after_type)) = line.split_once(CONNECT_SERVICE_TYPE) else {
+        let Some((_before, after_type)) = line.split_once(service_type) else {
             continue;
         };
 
@@ -434,6 +472,21 @@ DATE: ---Wed 06 May 2026---
 "#;
 
         assert_eq!(parse_ipv4_address(output).as_deref(), Some("192.168.68.54"));
+    }
+
+    #[test]
+    fn parses_pairing_browse_instances() {
+        let output = r#"
+Browsing for _adb-tls-pairing._tcp.local
+DATE: ---Wed 09 Dec 2026---
+18:10:01.123  Add        2  4 local. _adb-tls-pairing._tcp. adb-4A12WATCH-XyZ9
+18:10:02.123  Add        2  4 local. _adb-tls-connect._tcp. adb-ignored
+"#;
+
+        assert_eq!(
+            parse_browse_instances_for(output, PAIRING_SERVICE_TYPE),
+            vec!["adb-4A12WATCH-XyZ9"]
+        );
     }
 
     #[test]

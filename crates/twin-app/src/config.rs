@@ -80,6 +80,7 @@ impl Settings {
             iphone_title: self.iphone_title.clone(),
             touch_pointer: self.touch_pointer,
             on_top: self.always_on_top,
+            round: false,
         }
     }
 

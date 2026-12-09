@@ -116,13 +116,16 @@ final class MirrorView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var isFlipped: Bool { true }
 
-    /// Rounds this phone in a window of several
+    /// Rounds this phone in a window of several (true circle when radius reaches half the short side)
     var cornerRadius: CGFloat = 0 {
-        didSet {
-            layer?.cornerRadius = cornerRadius
-            layer?.cornerCurve = .continuous
-            layer?.masksToBounds = cornerRadius > 0
-        }
+        didSet { applyCornerMask() }
+    }
+
+    private func applyCornerMask() {
+        layer?.cornerRadius = cornerRadius
+        let shortSide = min(bounds.width, bounds.height)
+        layer?.cornerCurve = shortSide > 0 && cornerRadius >= shortSide / 2 - 0.5 ? .circular : .continuous
+        layer?.masksToBounds = cornerRadius > 0
     }
 
     /// The screen's size when the video pads it (the Device Hub stream pads
@@ -191,6 +194,7 @@ final class MirrorView: NSView {
 
     override func layout() {
         super.layout()
+        applyCornerMask()
         let (screenSize, codedSize) = sizes.withLock { (screen, coded) }
         guard var screen = screenSize, codedSize.width > 0, screen.width > 0 else {
             display.frame = bounds

@@ -18,6 +18,7 @@ import DMBCore
 //   --cursor touch|system    the round touch pointer (default) or macOS's own
 //   --server <file>          scrcpy-server 5.0.1 (default: the one in this app)
 //   --on-top                 keep the window above other windows
+//   --round                  circular frame for round Wear OS watches
 //   --parent <pid>           quit when this process ends (dmb devices --wait)
 //   --log <file>             append diagnostics here instead of stderr
 //   --android-replay <file>  play a video in the Android pane instead of a phone, for testing
@@ -37,6 +38,7 @@ public struct PairOptions {
     var parent: pid_t?
     var log: String?
     var onTop = false
+    var round = false
     var androidReplay: String?
     var iphoneReplay: String?
 
@@ -56,6 +58,7 @@ public struct PairOptions {
             case "--server": server = it.next()
             case "--parent": parent = it.next().flatMap { pid_t($0) }
             case "--on-top": onTop = true
+            case "--round": round = true
             case "--log": log = it.next()
             case "--android-replay": androidReplay = it.next()
             case "--iphone-replay": iphoneReplay = it.next()
@@ -271,7 +274,12 @@ public final class PairDelegate: NSObject, NSApplicationDelegate {
         pair = PairView(frame: .zero)
         pair.showsIPhone = options.hasIPhone
         pair.gap = options.gap
-        pair.cornerRatio = Screen.cornerRatio(productType: options.product)
+        if options.round {
+            pair.androidAspect = 1.0
+            pair.cornerRatio = 0.5
+        } else {
+            pair.cornerRatio = Screen.cornerRatio(productType: options.product)
+        }
         let width = pair.size(forLong: height).width
         window = MirrorWindow(contentRect: NSRect(x: screen.midX - width / 2, y: screen.midY - height / 2,
                                                   width: width, height: height),

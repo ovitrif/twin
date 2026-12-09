@@ -63,3 +63,18 @@ import Testing
     #expect(singleDown.showsAndroid && !singleDown.showsIPhone)
     #expect(singleDown.androidStatus == "Pixel disconnected\nWaiting to reconnect…")
 }
+
+@MainActor @Test func roundWatchOptionParsesAndSizesSquareCircularFrame() {
+    let options = PairOptions(["--serial", "192.168.1.44:37123", "--round", "--height", "400"])
+    #expect(options.round)
+    #expect(options.height == 400)
+
+    let pair = PairView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
+    pair.showsIPhone = false
+    pair.androidAspect = 1.0
+    pair.cornerRatio = 0.5
+    #expect(pair.size(forLong: 400) == CGSize(width: 400, height: 400))
+    pair.layoutSubtreeIfNeeded()
+    #expect(pair.android.cornerRadius == 200)
+    #expect(pair.android.layer?.cornerCurve == .circular)
+}

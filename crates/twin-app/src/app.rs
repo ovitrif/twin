@@ -111,6 +111,13 @@ enum Screen {
     Settings,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum PairMode {
+    #[default]
+    Qr,
+    Code,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ScreenTransition {
     from: Screen,
@@ -324,6 +331,11 @@ pub struct App {
     /// The Logs page's text and its line count, and `Shared::logs_written`
     /// when it was joined
     logs_text: (u64, String, usize),
+    pair_mode: PairMode,
+    pair_endpoint: String,
+    pair_code: String,
+    pair_endpoint_auto: Option<String>,
+    pair_form_error: Option<String>,
     quitting: bool,
 }
 
@@ -437,6 +449,11 @@ impl App {
             unsaved_frame: None,
             text_focused: false,
             logs_text: (u64::MAX, String::new(), 0),
+            pair_mode: PairMode::Qr,
+            pair_endpoint: String::new(),
+            pair_code: String::new(),
+            pair_endpoint_auto: None,
+            pair_form_error: None,
             quitting: false,
         })
     }
@@ -472,6 +489,15 @@ impl App {
         self.shown_at = Instant::now();
         self.focus_hidden_at = None;
         self.show_item.set_text("Hide Twin");
+        if self.screen == Screen::Pair {
+            let needs_pair_work = {
+                let state = self.shared.lock().unwrap();
+                state.pairing.is_none() && !state.pairing_discovering
+            };
+            if needs_pair_work {
+                self.enter_pair_mode(ctx);
+            }
+        }
         backend::refresh_status(self.shared.clone(), ctx.clone());
     }
 
@@ -518,6 +544,20 @@ impl App {
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
 
+    fn enter_pair_mode(&mut self, ctx: &Context) {
+        self.pair_form_error = None;
+        match self.pair_mode {
+            PairMode::Qr => {
+                backend::stop_pairing_discovery(&self.shared);
+                backend::start_pairing(self.shared.clone(), ctx.clone());
+            }
+            PairMode::Code => {
+                backend::cancel_unscanned_pairing(&self.shared);
+                backend::start_pairing_discovery(self.shared.clone(), ctx.clone());
+            }
+        }
+    }
+
     /// Moves to `screen` with a slide: Pair starts pairing on entry and
     /// cancels it once the slide away from it completes.
     fn go(&mut self, screen: Screen, ctx: &Context) {
@@ -550,7 +590,7 @@ impl App {
         });
         self.screen = screen;
         if screen == Screen::Pair {
-            backend::start_pairing(self.shared.clone(), ctx.clone());
+            self.enter_pair_mode(ctx);
         }
         ctx.request_repaint();
     }
@@ -767,7 +807,7 @@ impl App {
                 // Already on Pair (say, with an expired or failed code): start a
                 // fresh pairing rather than reopening the old one.
                 if self.screen == Screen::Pair {
-                    backend::start_pairing(self.shared.clone(), ctx.clone());
+                    self.enter_pair_mode(ctx);
                 } else {
                     self.go(Screen::Pair, ctx);
                 }
@@ -1187,7 +1227,7 @@ fn side_by_side_pair(
             let android = snapshot
                 .devices
                 .iter()
-                .find(|device| device.ready && !device.is_emulator)?;
+                .find(|device| device.ready && !device.is_emulator && !device.is_watch)?;
             Some((android, snapshot.iphones.first()?))
         })
         .flatten()
@@ -1423,7 +1463,7 @@ fn tab_label(screen: Screen) -> &'static str {
 
 fn window_title(screen: Screen) -> &'static str {
     match screen {
-        Screen::Pair => "Pair a phone",
+        Screen::Pair => "Pair a device",
         screen => tab_label(screen),
     }
 }
@@ -1846,19 +1886,27 @@ fn android_phone_row(
     mirror_ok: bool,
     in_pair: bool,
 ) -> bool {
-    let subtitle = if device.android_version.is_empty() {
+    let subtitle = if device.is_watch {
+        "Wear OS".to_string()
+    } else if device.android_version.is_empty() {
         String::new()
     } else {
         format!("Android {}", device.android_version)
     };
-    // Why the button is off: adb's word for the phone's state
-    let waiting = format!("The phone is {}", device.state);
+    // Why the button is off: adb's word for the device's state
+    let waiting = format!(
+        "The {} is {}",
+        if device.is_watch { "watch" } else { "phone" },
+        device.state
+    );
     phone_row(
         ui,
         PhoneRow {
             key: &device.mirror_key,
-            // Google's G for a Pixel, else the Android head
-            mark: if device.name.starts_with("Pixel") {
+            // Watch dial for Wear OS, Google's G for a Pixel phone, else Android head
+            mark: if device.is_watch {
+                Mark::Glyph(kit::Glyph::Watch)
+            } else if device.name.starts_with("Pixel") {
                 Mark::Google
             } else {
                 ANDROID_TILE
@@ -2076,6 +2124,55 @@ fn field(ui: &mut Ui, id: &str, value: &mut String, width: f32, unit: &str) -> b
     // Saved once the edit ends (Enter also leaves the field), not on every
     // keystroke, which would store a half-typed number
     output.lost_focus()
+}
+
+/// A one-line text field for code pairing, matching `field`'s surface style;
+/// returns `(changed, submitted_with_enter)`.
+fn pair_input_field(
+    ui: &mut Ui,
+    id: &str,
+    value: &mut String,
+    width: f32,
+    hint: &str,
+) -> (bool, bool) {
+    let (rect, frame) = ui.allocate_exact_size(vec2(width, 28.0), Sense::CLICK);
+    let edit = Rect::from_min_max(
+        egui::pos2(rect.left() + 10.0, rect.top()),
+        egui::pos2(rect.right() - 10.0, rect.bottom()),
+    );
+    let background = ui.painter().add(egui::Shape::Noop);
+    let output = ui
+        .scope_builder(egui::UiBuilder::new().max_rect(edit), |ui| {
+            ui.add_sized(
+                edit.size(),
+                TextEdit::singleline(value)
+                    .id_salt(id)
+                    .frame(Frame::NONE)
+                    .hint_text(regular(hint, 12.5, theme::text_soft()))
+                    .font(kit::font(13.0, theme::MEDIUM))
+                    .text_color(theme::text_strong())
+                    .horizontal_align(Align::Min)
+                    .vertical_align(Align::Center)
+                    .margin(Margin::ZERO),
+            )
+        })
+        .inner;
+    if frame.clicked() {
+        output.request_focus();
+    }
+    let stroke = if output.has_focus() {
+        Stroke::new(1.5_f32, theme::input_focus_stroke())
+    } else {
+        Stroke::new(1.0_f32, theme::field_stroke())
+    };
+    ui.painter().set(
+        background,
+        egui::Shape::rect_filled(rect, 7.0, theme::field_fill()),
+    );
+    ui.painter()
+        .rect_stroke(rect, 7.0, stroke, egui::StrokeKind::Inside);
+    let submitted = output.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    (output.changed(), submitted)
 }
 
 /// A tool Twin uses: Ready, its warning, or a button that opens `get` (an
@@ -2616,7 +2713,7 @@ impl eframe::App for App {
         let pairing_done = {
             let state = self.shared.lock().unwrap();
             match state.pairing.as_ref().map(|session| &session.phase) {
-                None => true,
+                None => self.pair_mode == PairMode::Qr,
                 Some(PairingPhase::Paired { at, .. }) => {
                     let remaining = PAIRED_HOLD.saturating_sub(at.elapsed());
                     if !remaining.is_zero() {
@@ -2628,6 +2725,8 @@ impl eframe::App for App {
             }
         };
         if self.screen == Screen::Pair && pairing_done {
+            self.pair_code.clear();
+            self.pair_form_error = None;
             self.go(Screen::Devices, ctx);
         }
     }
@@ -3798,53 +3897,16 @@ impl App {
     }
 
     fn pair_screen(&mut self, ui: &mut Ui, ctx: &Context) {
-        let phase = {
+        let (phase, candidates) = {
             let state = self.shared.lock().unwrap();
-            state.pairing.as_ref().map(|session| session.phase.clone())
-        };
-
-        let Some(phase) = phase else {
-            return;
+            (
+                state.pairing.as_ref().map(|session| session.phase.clone()),
+                state.pairing_candidates.clone(),
+            )
         };
 
         match phase {
-            PairingPhase::Qr { modules, progress } => {
-                let steps = [
-                    "Developer options",
-                    "Wireless debugging",
-                    "Pair device with QR code",
-                ];
-                let steps_height = steps.len() as f32 * PAIRING_STEP_HEIGHT;
-                center_pad(
-                    ui,
-                    QR_CARD_SIZE + 16.0 + 18.0 + 10.0 + steps_height + 10.0 + 16.0,
-                );
-                ui.vertical_centered(|ui| {
-                    let (rect, _) =
-                        ui.allocate_exact_size(vec2(QR_CARD_SIZE, QR_CARD_SIZE), Sense::hover());
-                    paint_qr_card(ui, rect, &modules);
-                    ui.add_space(16.0);
-                    ui.add(
-                        Label::new(semibold("Scan with your phone", 13.0, theme::text_bright()))
-                            .selectable(false),
-                    );
-                    ui.add_space(10.0);
-                    // The steps stay left-aligned as one block, centered under the code.
-                    let block_width = pairing_steps_width(ui, &steps);
-                    ui.allocate_ui_with_layout(
-                        vec2(block_width, steps_height),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            for (index, step) in steps.iter().enumerate() {
-                                pairing_step(ui, index + 1, step);
-                            }
-                        },
-                    );
-                    ui.add_space(10.0);
-                    pairing_progress_block(ui, &progress, 310.0, Align::Center);
-                });
-            }
-            PairingPhase::Connecting { progress } => {
+            Some(PairingPhase::Connecting { progress }) => {
                 center_pad(ui, 28.0 + 12.0 + 18.0 + 4.0 + 34.0 + 10.0 + 32.0);
                 ui.vertical_centered(|ui| {
                     ui.add(egui::Spinner::new().size(28.0).color(theme::green()));
@@ -3860,7 +3922,7 @@ impl App {
                     pairing_progress_block(ui, &progress, 310.0, Align::Center);
                 });
             }
-            PairingPhase::Paired { device_name, .. } => {
+            Some(PairingPhase::Paired { device_name, .. }) => {
                 center_pad(ui, 28.0 + 12.0 + 18.0 + 4.0 + 18.0);
                 ui.vertical_centered(|ui| {
                     ui.add(Label::new(icon(ph::CHECK_CIRCLE, 28.0, theme::green())));
@@ -3870,7 +3932,7 @@ impl App {
                     hint_label(ui, &format!("{device_name} is connected."), 300.0);
                 });
             }
-            PairingPhase::Failed { message } => {
+            Some(PairingPhase::Failed { message }) => {
                 center_pad(ui, 28.0 + 12.0 + 18.0 + 4.0 + 32.0 + 36.0);
                 ui.vertical_centered(|ui| {
                     ui.add(Label::new(icon(ph::WARNING_CIRCLE, 28.0, theme::red())));
@@ -3895,12 +3957,275 @@ impl App {
                             self.go(Screen::Devices, ctx);
                         }
                         if text_button(ui, "Retry", theme::green(), theme::green_ink()).clicked() {
-                            backend::start_pairing(self.shared.clone(), ctx.clone());
+                            if self.pair_mode == PairMode::Code {
+                                backend::cancel_pairing(&self.shared);
+                                self.pair_code.clear();
+                                self.pair_form_error = None;
+                                backend::start_pairing_discovery(self.shared.clone(), ctx.clone());
+                            } else {
+                                backend::start_pairing(self.shared.clone(), ctx.clone());
+                            }
                         }
                     });
                 });
             }
+            Some(PairingPhase::Qr { modules, progress }) if self.pair_mode == PairMode::Qr => {
+                let steps = [
+                    "Developer options",
+                    "Wireless debugging",
+                    "Pair device with QR code",
+                ];
+                let steps_height = steps.len() as f32 * PAIRING_STEP_HEIGHT;
+                let content_height = QR_CARD_SIZE + 14.0 + 18.0 + 8.0 + steps_height + 8.0 + 16.0;
+                ui.vertical_centered(|ui| {
+                    ui.add_space(4.0);
+                    self.pair_mode_switcher(ui, ctx);
+                    ui.add_space(8.0);
+                    center_pad(ui, content_height);
+                    let (rect, _) =
+                        ui.allocate_exact_size(vec2(QR_CARD_SIZE, QR_CARD_SIZE), Sense::hover());
+                    paint_qr_card(ui, rect, &modules);
+                    ui.add_space(14.0);
+                    ui.add(
+                        Label::new(semibold("Scan with your phone", 13.0, theme::text_bright()))
+                            .selectable(false),
+                    );
+                    ui.add_space(8.0);
+                    // The steps stay left-aligned as one block, centered under the code.
+                    let block_width = pairing_steps_width(ui, &steps);
+                    ui.allocate_ui_with_layout(
+                        vec2(block_width, steps_height),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            for (index, step) in steps.iter().enumerate() {
+                                pairing_step(ui, index + 1, step);
+                            }
+                        },
+                    );
+                    ui.add_space(8.0);
+                    pairing_progress_block(ui, &progress, 310.0, Align::Center);
+                });
+            }
+            _ if self.pair_mode == PairMode::Code => {
+                apply_discovered_pair_endpoint(
+                    &mut self.pair_endpoint,
+                    &mut self.pair_endpoint_auto,
+                    &candidates,
+                );
+                let steps = ["Developer options", "Wireless debugging", "Pair new device"];
+                let steps_height = steps.len() as f32 * PAIRING_STEP_HEIGHT;
+                let error_height = if self.pair_form_error.is_some() {
+                    20.0
+                } else {
+                    0.0
+                };
+                let content_height =
+                    89.0 + 10.0 + 22.0 + error_height + 12.0 + 32.0 + 16.0 + steps_height;
+                let form_width = ui.available_width().min(380.0);
+                let mut submit = false;
+                ui.vertical_centered(|ui| {
+                    ui.add_space(4.0);
+                    self.pair_mode_switcher(ui, ctx);
+                    ui.add_space(8.0);
+                    center_pad(ui, content_height);
+                    ui.allocate_ui_with_layout(
+                        vec2(form_width, 0.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            let input_width = (form_width - 140.0).clamp(150.0, 224.0);
+                            kit::card(ui, |ui| {
+                                setting_row(ui, "IP & port", false, |ui| {
+                                    let (changed, enter) = pair_input_field(
+                                        ui,
+                                        "pair-endpoint",
+                                        &mut self.pair_endpoint,
+                                        input_width,
+                                        "192.168.1.50:37199",
+                                    );
+                                    if changed {
+                                        self.pair_form_error = None;
+                                        if self.pair_endpoint_auto.as_deref()
+                                            != Some(self.pair_endpoint.trim())
+                                        {
+                                            self.pair_endpoint_auto = None;
+                                        }
+                                    }
+                                    submit |= enter;
+                                });
+                                setting_row(ui, "Pairing code", true, |ui| {
+                                    let (changed, enter) = pair_input_field(
+                                        ui,
+                                        "pair-code",
+                                        &mut self.pair_code,
+                                        input_width,
+                                        "6-digit code",
+                                    );
+                                    if changed {
+                                        self.pair_form_error = None;
+                                    }
+                                    submit |= enter;
+                                });
+                            });
+                        },
+                    );
+                    ui.add_space(10.0);
+                    if candidates.is_empty() {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let label = "Listening for pairing devices on Wi-Fi…";
+                            let font = kit::regular_font(11.5);
+                            let text_w = ui
+                                .painter()
+                                .layout_no_wrap(label.to_owned(), font.clone(), theme::text_soft())
+                                .size()
+                                .x;
+                            let pad =
+                                ((ui.available_width() - (12.0 + 6.0 + text_w)) / 2.0).max(0.0);
+                            ui.add_space(pad);
+                            ui.add(egui::Spinner::new().size(12.0).color(theme::icon_muted()));
+                            ui.add(
+                                Label::new(regular(label, 11.5, theme::text_soft()))
+                                    .selectable(false),
+                            );
+                        });
+                    } else if candidates.len() == 1
+                        && self.pair_endpoint.trim() == candidates[0].endpoint
+                    {
+                        ui.add(
+                            Label::new(regular(
+                                format!("Found {} on Wi-Fi", candidates[0].endpoint),
+                                11.5,
+                                theme::green(),
+                            ))
+                            .selectable(false),
+                        );
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                            for candidate in &candidates {
+                                let selected = self.pair_endpoint.trim() == candidate.endpoint;
+                                let fill = if selected {
+                                    theme::green_tile()
+                                } else {
+                                    theme::button_fill()
+                                };
+                                let ink = if selected {
+                                    theme::green()
+                                } else {
+                                    theme::text_bright()
+                                };
+                                let font = kit::font(11.5, theme::MEDIUM);
+                                let text_w = ui
+                                    .painter()
+                                    .layout_no_wrap(candidate.endpoint.clone(), font.clone(), ink)
+                                    .size()
+                                    .x;
+                                let (rect, resp) = ui
+                                    .allocate_exact_size(vec2(text_w + 16.0, 22.0), Sense::click());
+                                let (hover, _) = kit::overlay(ui, &resp);
+                                ui.painter().rect_filled(rect, 6.0, fill);
+                                ui.painter().rect_filled(rect, 6.0, hover);
+                                ui.painter().text(
+                                    rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    &candidate.endpoint,
+                                    font,
+                                    ink,
+                                );
+                                if resp
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    self.pair_endpoint = candidate.endpoint.clone();
+                                    self.pair_endpoint_auto = Some(candidate.endpoint.clone());
+                                    self.pair_form_error = None;
+                                }
+                            }
+                        });
+                    }
+                    if let Some(error) = &self.pair_form_error {
+                        ui.add_space(6.0);
+                        ui.add(Label::new(regular(error, 11.5, theme::red())).selectable(false));
+                    }
+                    ui.add_space(12.0);
+                    if text_button(ui, "Pair", theme::green(), theme::green_ink()).clicked() {
+                        submit = true;
+                    }
+                    ui.add_space(16.0);
+                    let block_width = pairing_steps_width(ui, &steps);
+                    ui.allocate_ui_with_layout(
+                        vec2(block_width, steps_height),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            for (index, step) in steps.iter().enumerate() {
+                                pairing_step(ui, index + 1, step);
+                            }
+                        },
+                    );
+                });
+                if submit {
+                    match twin_core::pairing_flow::validate_code_pairing_input(
+                        &self.pair_endpoint,
+                        &self.pair_code,
+                    ) {
+                        Ok((endpoint, code)) => {
+                            self.pair_form_error = None;
+                            backend::start_code_pairing(
+                                self.shared.clone(),
+                                ctx.clone(),
+                                endpoint,
+                                code,
+                            );
+                        }
+                        Err(error) => {
+                            self.pair_form_error = Some(error.to_string());
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
+    }
+
+    fn pair_mode_switcher(&mut self, ui: &mut Ui, ctx: &Context) {
+        let selected = usize::from(self.pair_mode == PairMode::Code);
+        let (rect, _) = ui.allocate_exact_size(vec2(220.0, 30.0), Sense::hover());
+        let position =
+            ui.ctx()
+                .animate_value_with_time(ui.id().with("pair-mode-pill"), selected as f32, 0.18);
+        if let Some(index) = kit::segmented(
+            ui,
+            rect,
+            &["QR code", "Pairing code"],
+            selected,
+            position,
+            12.0,
+        ) && index != selected
+        {
+            self.pair_mode = if index == 0 {
+                PairMode::Qr
+            } else {
+                PairMode::Code
+            };
+            self.enter_pair_mode(ctx);
+        }
+    }
+}
+
+/// Fills `endpoint` from the best discovered mDNS pairing candidate unless the
+/// user manually typed a different endpoint.
+fn apply_discovered_pair_endpoint(
+    endpoint: &mut String,
+    auto: &mut Option<String>,
+    candidates: &[twin_core::pairing::PairingCandidate],
+) {
+    let Some(first) = candidates.first() else {
+        return;
+    };
+    let current = endpoint.trim();
+    if current.is_empty() || auto.as_deref() == Some(current) {
+        *endpoint = first.endpoint.clone();
+        *auto = Some(first.endpoint.clone());
     }
 }
 
@@ -4930,6 +5255,51 @@ mod tests {
         }
     }
 
+    #[test]
+    fn watch_is_excluded_from_side_by_side_pair() {
+        let mut watch = device_info("watch-1", true);
+        watch.name = "Pixel Watch 3".to_string();
+        watch.is_watch = true;
+        let phone = device_info("pixel-1", true);
+        let iphone = iphone_info("iphone-1");
+
+        let watch_only = snapshot_with(vec![watch.clone()], vec![iphone.clone()]);
+        assert!(side_by_side_pair(&watch_only, true).is_none());
+
+        let watch_and_phone = snapshot_with(vec![watch, phone.clone()], vec![iphone.clone()]);
+        let (paired_android, paired_iphone) =
+            side_by_side_pair(&watch_and_phone, true).expect("phone should pair with iPhone");
+        assert_eq!(paired_android.mirror_key, phone.mirror_key);
+        assert_eq!(paired_iphone.udid, iphone.udid);
+    }
+
+    #[test]
+    fn code_pairing_autofill_updates_unless_manually_edited() {
+        let first = vec![twin_core::pairing::PairingCandidate {
+            instance: "adb-watch".into(),
+            endpoint: "192.168.1.44:37123".into(),
+        }];
+        let second = vec![twin_core::pairing::PairingCandidate {
+            instance: "adb-watch".into(),
+            endpoint: "192.168.1.44:41999".into(),
+        }];
+
+        let mut endpoint = String::new();
+        let mut auto = None;
+        apply_discovered_pair_endpoint(&mut endpoint, &mut auto, &first);
+        assert_eq!(endpoint, "192.168.1.44:37123");
+
+        // Fresh port updates automatically when untouched
+        apply_discovered_pair_endpoint(&mut endpoint, &mut auto, &second);
+        assert_eq!(endpoint, "192.168.1.44:41999");
+
+        // Manual edit is preserved
+        endpoint = "10.0.0.5:39000".into();
+        auto = None;
+        apply_discovered_pair_endpoint(&mut endpoint, &mut auto, &first);
+        assert_eq!(endpoint, "10.0.0.5:39000");
+    }
+
     fn device_info(mirror_key: &str, ready: bool) -> backend::DeviceInfo {
         backend::DeviceInfo {
             serial: mirror_key.to_string(),
@@ -4938,6 +5308,7 @@ mod tests {
             ready,
             state: if ready { "device" } else { "offline" }.to_string(),
             is_emulator: false,
+            is_watch: false,
             android_version: String::new(),
             wireless: false,
         }

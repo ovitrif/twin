@@ -182,6 +182,71 @@ where
     })
 }
 
+/// Strips spaces and hyphens from a user-entered 6-digit wireless debugging code.
+pub fn normalize_pairing_code(raw: &str) -> String {
+    raw.chars()
+        .filter(|character| !character.is_whitespace() && *character != '-')
+        .collect()
+}
+
+/// Validates and normalizes `endpoint` (`host:port`) and a 6-digit `code`.
+pub fn validate_code_pairing_input(endpoint: &str, code: &str) -> Result<(String, String)> {
+    let endpoint = endpoint.trim();
+    let Some((host, port)) = endpoint.rsplit_once(':') else {
+        bail!("Enter an IP and port like 192.168.1.50:37199");
+    };
+    let host = host.trim();
+    let port = port.trim();
+    if host.is_empty() || !matches!(port.parse::<u16>(), Ok(p) if p > 0) {
+        bail!("Enter a valid IP and port like 192.168.1.50:37199");
+    }
+    let normalized_code = normalize_pairing_code(code);
+    if normalized_code.len() != 6 || !normalized_code.chars().all(|c| c.is_ascii_digit()) {
+        bail!("Enter the 6-digit pairing code shown on the device");
+    }
+    Ok((format!("{host}:{port}"), normalized_code))
+}
+
+/// Pairs an Android phone or Wear OS watch using its Wireless debugging
+/// `IP:port` and 6-digit pairing code, then discovers and connects to its
+/// `_adb-tls-connect._tcp` endpoint.
+pub fn pair_with_code_and_connect<D>(
+    adb: &Adb,
+    endpoint: &str,
+    code: &str,
+    timeout: Duration,
+    delegate: &mut D,
+) -> Result<ConnectedPhone>
+where
+    D: PairingFlowDelegate,
+{
+    let (endpoint, code) = validate_code_pairing_input(endpoint, code)?;
+    wifi::ensure_pairing_wifi_ready()?;
+
+    let baseline_services = adb::connect_services(&adb.mdns_services().unwrap_or_default());
+    let baseline_devices = adb::ready_device_serials(&adb.devices().unwrap_or_default());
+
+    let pairing_address = pair_with_pairing_endpoints(adb, &[endpoint], &code, delegate)?;
+
+    delegate.on_event(PairingEvent::Status(
+        "Looking for the wireless debugging connection endpoint...".to_string(),
+    ))?;
+
+    let device = connect_and_wait_for_device(
+        adb,
+        &pairing_address,
+        &baseline_services,
+        &baseline_devices,
+        timeout,
+        delegate,
+    )?;
+
+    Ok(ConnectedPhone {
+        serial: device.serial.clone(),
+        display_name: device.display_name(),
+    })
+}
+
 fn wait_for_pairing_endpoint<D>(
     adb: &Adb,
     instance: &str,
@@ -321,7 +386,7 @@ where
     let mut reset_adb_after_protocol_fault = false;
 
     delegate.on_event(PairingEvent::Success(
-        "Phone found. Completing ADB pairing...".to_string(),
+        "Device found. Completing ADB pairing...".to_string(),
     ))?;
 
     'pairing: loop {
@@ -333,7 +398,7 @@ where
                 PairingProgress::new(
                     PairingProgressKind::CompletingPairing,
                     "Completing ADB pairing",
-                    "QR scan detected; running `adb pair`.",
+                    "Running `adb pair`.",
                 )
                 .deadline(deadline)
                 .attempt(attempt)
@@ -1137,6 +1202,22 @@ fn poll_delay(deadline: Instant, max_delay: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validates_code_pairing_input() {
+        assert_eq!(
+            validate_code_pairing_input(" 192.168.68.54:37199 ", "123 456").unwrap(),
+            ("192.168.68.54:37199".to_string(), "123456".to_string())
+        );
+        assert_eq!(
+            validate_code_pairing_input("192.168.68.54:37199", "123-456").unwrap(),
+            ("192.168.68.54:37199".to_string(), "123456".to_string())
+        );
+        assert!(validate_code_pairing_input("192.168.68.54", "123456").is_err());
+        assert!(validate_code_pairing_input("192.168.68.54:0", "123456").is_err());
+        assert!(validate_code_pairing_input("192.168.68.54:37199", "12345").is_err());
+        assert!(validate_code_pairing_input("192.168.68.54:37199", "12345a").is_err());
+    }
 
     #[test]
     fn extracts_ipv4_endpoints_from_screen_text() {

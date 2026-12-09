@@ -232,3 +232,11 @@ private func frame(_ width: Int, _ height: Int) -> CMSampleBuffer {
     let lines = try String(contentsOf: starts, encoding: .utf8).split(separator: "\n")
     #expect(lines.count == 2)
 }
+
+@MainActor @Test func cornerCurveUsesCircularForFullRoundAndContinuousForPhones() {
+    let view = MirrorView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
+    view.cornerRadius = 56
+    #expect(view.layer?.cornerCurve == .continuous)
+    view.cornerRadius = 200
+    #expect(view.layer?.cornerCurve == .circular)
+}

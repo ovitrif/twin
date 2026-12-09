@@ -11,6 +11,63 @@ pub struct PairingEndpointDiscovery {
     pub bonjour_error: Option<String>,
 }
 
+/// A device currently advertising wireless debugging pairing on the local
+/// network (`_adb-tls-pairing._tcp`), discovered for 6-digit code pairing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairingCandidate {
+    pub instance: String,
+    pub endpoint: String,
+}
+
+/// Every `_adb-tls-pairing._tcp` endpoint visible via ADB mDNS, falling back to
+/// Bonjour when ADB has not found a routable IPv4 endpoint yet.
+pub fn discover_all_pairing_candidates(
+    services: Result<&[adb::MdnsService], String>,
+    bonjour_timeout: Duration,
+) -> Vec<PairingCandidate> {
+    let mut candidates: Vec<PairingCandidate> = Vec::new();
+
+    if let Ok(services) = services {
+        for service in services
+            .iter()
+            .filter(|service| service.is_pairing_service())
+        {
+            push_candidate(&mut candidates, &service.instance, &service.address);
+        }
+    }
+
+    let has_routable_ipv4 = candidates
+        .iter()
+        .any(|candidate| endpoint_preference(&candidate.endpoint) == 0);
+    if dnssd::AVAILABLE
+        && !bonjour_timeout.is_zero()
+        && !has_routable_ipv4
+        && let Ok(bonjour) = dnssd::discover_pairing_endpoints(bonjour_timeout)
+    {
+        for (instance, endpoint) in bonjour {
+            push_candidate(&mut candidates, &instance, &endpoint);
+        }
+    }
+
+    candidates.sort_by_key(|candidate| endpoint_preference(&candidate.endpoint));
+    candidates
+}
+
+fn push_candidate(candidates: &mut Vec<PairingCandidate>, instance: &str, endpoint: &str) {
+    let endpoint = endpoint.trim();
+    if endpoint.is_empty()
+        || candidates
+            .iter()
+            .any(|existing| existing.endpoint == endpoint)
+    {
+        return;
+    }
+    candidates.push(PairingCandidate {
+        instance: instance.trim().to_string(),
+        endpoint: endpoint.to_string(),
+    });
+}
+
 /// The endpoints advertising pairing `instance`: from the `adb mdns
 /// services` the caller already ran (`Err` holds its failure), and from
 /// Bonjour, which is asked only when adb found no routable IPv4 endpoint
@@ -130,6 +187,47 @@ mod tests {
         assert_eq!(discovery.endpoints, vec!["192.168.0.42:37000"]);
         assert_eq!(discovery.adb_error, None);
         assert_eq!(discovery.bonjour_error, None);
+    }
+
+    #[test]
+    fn discovers_all_pairing_candidates_ordered_and_deduped() {
+        let services = [
+            adb::MdnsService {
+                instance: "watch-v6".to_string(),
+                service_type: "_adb-tls-pairing._tcp".to_string(),
+                address: "[fe80::1]:37123".to_string(),
+            },
+            adb::MdnsService {
+                instance: "watch-v4".to_string(),
+                service_type: "_adb-tls-pairing._tcp".to_string(),
+                address: "192.168.1.44:37123".to_string(),
+            },
+            adb::MdnsService {
+                instance: "watch-dup".to_string(),
+                service_type: "_adb-tls-pairing._tcp".to_string(),
+                address: "192.168.1.44:37123".to_string(),
+            },
+            adb::MdnsService {
+                instance: "phone-connect".to_string(),
+                service_type: "_adb-tls-connect._tcp".to_string(),
+                address: "192.168.1.20:41000".to_string(),
+            },
+        ];
+
+        let candidates = discover_all_pairing_candidates(Ok(&services), Duration::ZERO);
+        assert_eq!(
+            candidates,
+            vec![
+                PairingCandidate {
+                    instance: "watch-v4".to_string(),
+                    endpoint: "192.168.1.44:37123".to_string(),
+                },
+                PairingCandidate {
+                    instance: "watch-v6".to_string(),
+                    endpoint: "[fe80::1]:37123".to_string(),
+                },
+            ]
+        );
     }
 
     #[test]

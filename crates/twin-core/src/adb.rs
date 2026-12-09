@@ -55,6 +55,29 @@ impl CommandResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AndroidDeviceMeta {
+    pub version: String,
+    pub is_watch: bool,
+}
+
+/// Whether `ro.build.characteristics` identifies a Wear OS watch (`nosdcard,watch`).
+pub fn is_watch_characteristics(characteristics: &str) -> bool {
+    characteristics
+        .split(',')
+        .any(|token| token.trim().eq_ignore_ascii_case("watch"))
+}
+
+fn parse_android_device_meta(output: &str) -> AndroidDeviceMeta {
+    let mut parts = output.split("---");
+    let version = parts.next().unwrap_or_default().trim().to_string();
+    let characteristics = parts.next().unwrap_or_default().trim();
+    AndroidDeviceMeta {
+        version,
+        is_watch: is_watch_characteristics(characteristics),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdbDevice {
     pub serial: String,
     pub state: DeviceState,
@@ -286,6 +309,24 @@ impl Adb {
             bail!("adb did not report an Android version for {serial}");
         }
         Ok(version.to_string())
+    }
+
+    /// Reads Android release version and whether the device is a Wear OS watch
+    /// (`ro.build.characteristics` contains `watch`) in one shell round-trip.
+    pub fn android_device_meta(&self, serial: &str) -> Result<AndroidDeviceMeta> {
+        let output = ensure_success(
+            "adb shell getprop ro.build.version.release ro.build.characteristics",
+            self.run_with_timeout(
+                [
+                    "-s",
+                    serial,
+                    "shell",
+                    "getprop ro.build.version.release; echo '---'; getprop ro.build.characteristics",
+                ],
+                ADB_SHELL_TIMEOUT,
+            )?,
+        )?;
+        Ok(parse_android_device_meta(&output.stdout))
     }
 
     pub fn wifi_status(&self, serial: &str) -> Result<String> {
@@ -1242,6 +1283,27 @@ adb-5C020DLCH0007Q-tfPgZw._adb-tls-connect._tcp device product:foo model:Pixel_1
             duplicate_wireless_endpoint_aliases(&devices, &[service]),
             vec!["192.168.68.59:36375"]
         );
+    }
+
+    #[test]
+    fn parses_android_device_meta_for_phone_and_watch() {
+        assert_eq!(
+            parse_android_device_meta("15\n---\nnosdcard,watch\n"),
+            AndroidDeviceMeta {
+                version: "15".to_string(),
+                is_watch: true,
+            }
+        );
+        assert_eq!(
+            parse_android_device_meta("17\n---\nnosdcard\n"),
+            AndroidDeviceMeta {
+                version: "17".to_string(),
+                is_watch: false,
+            }
+        );
+        assert!(is_watch_characteristics("watch"));
+        assert!(is_watch_characteristics("nosdcard, watch, default"));
+        assert!(!is_watch_characteristics("smartwatch_case"));
     }
 
     #[test]

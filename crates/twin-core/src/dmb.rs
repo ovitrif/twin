@@ -155,16 +155,23 @@ impl Dmb {
     /// This Android phone alone in Twin Mirror, through its scrcpy client;
     /// the window as for the side by side one
     pub fn spawn_android(&self, serial: &str, options: &PairOptions) -> Result<Child> {
+        Self::spawn(self.android_command(serial, options))
+    }
+
+    fn android_command(&self, serial: &str, options: &PairOptions) -> Command {
         let mut command = Command::new(&self.path);
         command.args(["android", "--wait", "--serial", serial]);
         add_window_args(&mut command, options.height, options.touch_pointer);
         if options.on_top {
             command.arg("--on-top");
         }
+        if options.round {
+            command.arg("--round");
+        }
         if !options.android_title.is_empty() {
             command.args(["--android-title", &options.android_title]);
         }
-        Self::spawn(command)
+        command
     }
 
     fn spawn(mut command: Command) -> Result<Child> {
@@ -191,6 +198,8 @@ pub struct PairOptions {
     pub touch_pointer: bool,
     /// Keep the window above other windows
     pub on_top: bool,
+    /// Circular frame for round Wear OS watches
+    pub round: bool,
 }
 
 fn add_window_args(command: &mut Command, height: u32, touch_pointer: bool) {
@@ -242,6 +251,36 @@ mod tests {
             dmb_override(Some("/tmp/dmb".into())),
             Some(PathBuf::from("/tmp/dmb"))
         );
+    }
+
+    #[test]
+    fn passes_round_flag_for_watch_mirror() {
+        let dmb = Dmb {
+            path: PathBuf::from("dmb"),
+        };
+        let mut options = PairOptions {
+            height: 400,
+            gap: 12,
+            android_title: "Pixel Watch 3".into(),
+            iphone_title: String::new(),
+            touch_pointer: true,
+            on_top: false,
+            round: true,
+        };
+        let watch_args: Vec<_> = dmb
+            .android_command("192.168.1.44:37123", &options)
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(watch_args.contains(&"--round".to_string()));
+
+        options.round = false;
+        let phone_args: Vec<_> = dmb
+            .android_command("5C020DLCH0007Q", &options)
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(!phone_args.contains(&"--round".to_string()));
     }
 
     #[test]

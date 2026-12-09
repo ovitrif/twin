@@ -10,9 +10,10 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::Context;
-use twin_core::adb::{self, Adb};
+use twin_core::adb::{self, Adb, AndroidDeviceMeta};
 use twin_core::dmb::{Dmb, Iphone, PairOptions};
 use twin_core::emulator::{self, Emulator};
+use twin_core::pairing::{self, PairingCandidate};
 use twin_core::pairing_flow::{
     self, AlreadyConnectedChoice, PairingEvent, PairingFlowDelegate, PairingProgressKind,
 };
@@ -47,6 +48,8 @@ pub struct DeviceInfo {
     pub ready: bool,
     pub state: String,
     pub is_emulator: bool,
+    /// Wear OS watch (`ro.build.characteristics` contains `watch`)
+    pub is_watch: bool,
     /// The Android release, "16"; empty until the phone answers
     pub android_version: String,
     /// Connected over Wi-Fi rather than USB
@@ -146,6 +149,10 @@ pub struct Shared {
     pub logs_written: u64,
     pub logged_tool_warnings: HashSet<String>,
     pub pairing: Option<PairingSession>,
+    /// Devices advertising `_adb-tls-pairing._tcp` while the Pairing code form is open
+    pub pairing_candidates: Vec<PairingCandidate>,
+    pub pairing_discovering: bool,
+    pairing_discovery_cancel: Option<Arc<AtomicBool>>,
     pub mirrors: HashMap<String, Child>,
     /// Side by side: one window for an Android phone and an iPhone
     pub pair: Option<PairMirror>,
@@ -462,6 +469,7 @@ fn add_demo_devices(snapshot: &mut Snapshot) {
         ready: true,
         state: "device".to_string(),
         is_emulator: emulator,
+        is_watch: false,
         android_version: "16".to_string(),
         wireless,
     };
@@ -634,23 +642,33 @@ fn collect_snapshot(lookup_apple: bool) -> (Snapshot, Option<AppleLookups>) {
             let services = adb.mdns_services().unwrap_or_default();
             let devices: Vec<_> = adb::dedupe_ready_devices(devices, &services)
                 .into_iter()
-                .map(|device| DeviceInfo {
-                    name: running_avds
+                .map(|device| {
+                    let name = running_avds
                         .get(&device.serial)
                         .map(|name| name.replace('_', " "))
                         .or_else(|| device.model.as_deref().map(|model| model.replace('_', " ")))
-                        .unwrap_or_else(|| device.serial.clone()),
-                    mirror_key: mirror_key_for_device(&device, &services),
-                    ready: device.state == adb::DeviceState::Device,
-                    state: state_label(&device.state).to_string(),
-                    is_emulator: is_emulator(&device),
-                    android_version: if device.state == adb::DeviceState::Device {
-                        android_version(adb, &device.serial)
+                        .unwrap_or_else(|| device.serial.clone());
+                    let meta = if device.state == adb::DeviceState::Device {
+                        android_device_meta(adb, &device.serial)
                     } else {
-                        String::new()
-                    },
-                    wireless: is_wireless(&device.serial),
-                    serial: device.serial,
+                        AndroidDeviceMeta {
+                            version: String::new(),
+                            is_watch: false,
+                        }
+                    };
+                    let emulator = is_emulator(&device);
+                    let watch = !emulator && (meta.is_watch || is_watch_name(&name));
+                    DeviceInfo {
+                        name,
+                        mirror_key: mirror_key_for_device(&device, &services),
+                        ready: device.state == adb::DeviceState::Device,
+                        state: state_label(&device.state).to_string(),
+                        is_emulator: emulator,
+                        is_watch: watch,
+                        android_version: meta.version,
+                        wireless: is_wireless(&device.serial),
+                        serial: device.serial,
+                    }
                 })
                 .collect();
 
@@ -769,35 +787,45 @@ fn avd_rows(
     avds
 }
 
-/// A phone's Android release, asked once per serial: it cannot change while
-/// the phone stays connected
-fn android_version(adb: &Adb, serial: &str) -> String {
-    let cached = ANDROID_VERSIONS
+/// A device's Android release and Wear OS flag, asked once per serial: they
+/// cannot change while the device stays connected
+fn android_device_meta(adb: &Adb, serial: &str) -> AndroidDeviceMeta {
+    let cached = ANDROID_DEVICE_META
         .lock()
         .unwrap()
         .get_or_insert_with(HashMap::new)
         .get(serial)
         .cloned();
-    if let Some(version) = cached {
-        return version;
+    if let Some(meta) = cached {
+        return meta;
     }
-    // A phone that doesn't answer is asked again only after it reconnects,
+    // A device that doesn't answer is asked again only after it reconnects,
     // not on every refresh
-    let version = adb.android_version(serial).unwrap_or_default();
-    ANDROID_VERSIONS
+    let meta = adb
+        .android_device_meta(serial)
+        .unwrap_or(AndroidDeviceMeta {
+            version: String::new(),
+            is_watch: false,
+        });
+    ANDROID_DEVICE_META
         .lock()
         .unwrap()
         .get_or_insert_with(HashMap::new)
-        .insert(serial.to_string(), version.clone());
-    version
+        .insert(serial.to_string(), meta.clone());
+    meta
 }
 
-/// Android versions by serial, for the phones adb lists now; a phone that
+/// Fallback watch detection from the ADB model string before `getprop` answers
+fn is_watch_name(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("watch")
+}
+
+/// Android metadata by serial, for the devices adb lists now; one that
 /// leaves is asked again when it returns, after an update say
-static ANDROID_VERSIONS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+static ANDROID_DEVICE_META: Mutex<Option<HashMap<String, AndroidDeviceMeta>>> = Mutex::new(None);
 
 fn forget_android_versions(listed: &[adb::AdbDevice]) {
-    if let Some(versions) = ANDROID_VERSIONS.lock().unwrap().as_mut() {
+    if let Some(versions) = ANDROID_DEVICE_META.lock().unwrap().as_mut() {
         versions.retain(|serial, _| listed.iter().any(|device| &device.serial == serial));
     }
 }
@@ -1041,6 +1069,26 @@ impl Shared {
     }
 }
 
+/// Watch-friendly window options: circular frame, compact square height, and
+/// the watch's own model name as the window title.
+pub(crate) fn effective_mirror_options(
+    device: &DeviceInfo,
+    mut pair_options: PairOptions,
+) -> PairOptions {
+    if device.is_watch {
+        pair_options.round = true;
+        pair_options.height = if pair_options.height == 0 {
+            400
+        } else {
+            pair_options.height.min(420)
+        };
+        if !device.name.is_empty() {
+            pair_options.android_title = device.name.clone();
+        }
+    }
+    pair_options
+}
+
 pub fn start_mirror(
     shared: Arc<Mutex<Shared>>,
     ctx: Context,
@@ -1048,6 +1096,7 @@ pub fn start_mirror(
     options: twin_core::scrcpy::ScrcpyOptions,
     pair_options: PairOptions,
 ) {
+    let pair_options = effective_mirror_options(&device, pair_options);
     let mirror_key = device.mirror_key.clone();
     if !begin_mirror_start(&shared, &ctx, &mirror_key, &device.name) {
         return;
@@ -1576,9 +1625,123 @@ pub fn start_pairing(shared: Arc<Mutex<Shared>>, ctx: Context) {
     ctx.request_repaint();
 }
 
+/// Polls `_adb-tls-pairing._tcp` via ADB mDNS and macOS Bonjour while the
+/// Pairing code form is open so a watch's or phone's IP:port fills in automatically.
+pub fn start_pairing_discovery(shared: Arc<Mutex<Shared>>, ctx: Context) {
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut state = shared.lock().unwrap();
+        if state.pairing_discovering {
+            return;
+        }
+        if let Some(old) = state.pairing_discovery_cancel.take() {
+            old.store(true, Ordering::Relaxed);
+        }
+        state.pairing_discovering = true;
+        state.pairing_discovery_cancel = Some(cancel.clone());
+    }
+    ctx.request_repaint();
+
+    thread::spawn(move || {
+        while !cancel.load(Ordering::Relaxed) {
+            let candidates = if mock::pairing().is_some() {
+                Vec::new()
+            } else {
+                // Hold ADB_WORK_LOCK only around the fast `adb mdns services`
+                // call, never across the Bonjour lookup or the sleep.
+                let services = {
+                    let _adb_work = ADB_WORK_LOCK.lock().unwrap();
+                    Adb::resolve(None)
+                        .and_then(|adb| adb.mdns_services())
+                        .map_err(|error| format!("{error:#}"))
+                };
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                pairing::discover_all_pairing_candidates(
+                    services.as_deref().map_err(Clone::clone),
+                    Duration::from_millis(1200),
+                )
+            };
+
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+
+            let mut state = shared.lock().unwrap();
+            let owned = state
+                .pairing_discovery_cancel
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, &cancel));
+            if !owned {
+                break;
+            }
+            let changed = state.pairing_candidates != candidates;
+            state.pairing_candidates = candidates;
+            drop(state);
+            if changed {
+                ctx.request_repaint();
+            }
+
+            if sleep_or_cancel(&cancel, Duration::from_millis(1500)).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+pub fn stop_pairing_discovery(shared: &Arc<Mutex<Shared>>) {
+    let mut state = shared.lock().unwrap();
+    state.pairing_discovering = false;
+    if let Some(cancel) = state.pairing_discovery_cancel.take() {
+        cancel.store(true, Ordering::Relaxed);
+    }
+    state.pairing_candidates.clear();
+}
+
+/// Pairs an Android phone or Wear OS watch with its Wireless debugging IP:port
+/// and 6-digit pairing code.
+pub fn start_code_pairing(
+    shared: Arc<Mutex<Shared>>,
+    ctx: Context,
+    endpoint: String,
+    code: String,
+) {
+    stop_pairing_discovery(&shared);
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut state = shared.lock().unwrap();
+        if let Some(session) = &state.pairing {
+            session.cancel.store(true, Ordering::Relaxed);
+        }
+        state.pairing = Some(PairingSession {
+            phase: PairingPhase::Connecting {
+                progress: PairingProgress::new(
+                    PairingProgressKind::CompletingPairing,
+                    "Pairing with code",
+                    format!("Pairing with {endpoint}…"),
+                )
+                .endpoint(endpoint.clone()),
+            },
+            cancel: cancel.clone(),
+        });
+        state.log(format!("Code pairing started for {endpoint}"));
+    }
+    ctx.request_repaint();
+
+    thread::spawn(move || {
+        let result = match mock::pairing() {
+            Some(mock) => run_mock_code_pairing(&shared, &ctx, &cancel, mock),
+            None => run_code_pairing(&shared, &ctx, &cancel, &endpoint, &code),
+        };
+        finish_pairing(shared, ctx, cancel, result);
+    });
+}
+
 /// Cancels a pairing whose QR code no one has scanned yet, as the popover
 /// hides: its wait would otherwise run on unseen for two minutes
 pub fn cancel_unscanned_pairing(shared: &Arc<Mutex<Shared>>) {
+    stop_pairing_discovery(shared);
     let unscanned = shared
         .lock()
         .unwrap()
@@ -1602,6 +1765,7 @@ fn pairing_unscanned(phase: &PairingPhase) -> bool {
 }
 
 pub fn cancel_pairing(shared: &Arc<Mutex<Shared>>) {
+    stop_pairing_discovery(shared);
     let mut state = shared.lock().unwrap();
 
     if let Some(session) = state.pairing.take() {
@@ -1617,7 +1781,15 @@ fn pairing_worker(shared: Arc<Mutex<Shared>>, ctx: Context, cancel: Arc<AtomicBo
         Some(mock) => run_mock_pairing(&shared, &ctx, &cancel, mock),
         None => run_pairing(&shared, &ctx, &cancel),
     };
+    finish_pairing(shared, ctx, cancel, result);
+}
 
+fn finish_pairing(
+    shared: Arc<Mutex<Shared>>,
+    ctx: Context,
+    cancel: Arc<AtomicBool>,
+    result: anyhow::Result<String>,
+) {
     if cancel.load(Ordering::Relaxed) {
         return;
     }
@@ -1683,6 +1855,94 @@ fn run_pairing(
     Ok(phone.display_name)
 }
 
+fn run_code_pairing(
+    shared: &Arc<Mutex<Shared>>,
+    ctx: &Context,
+    cancel: &Arc<AtomicBool>,
+    endpoint: &str,
+    code: &str,
+) -> anyhow::Result<String> {
+    let mut delegate = AppPairingDelegate {
+        shared,
+        ctx,
+        cancel,
+        adb_work: Some(ADB_WORK_LOCK.lock().unwrap()),
+    };
+    let adb = Adb::resolve(None)?;
+    let device = pairing_flow::pair_with_code_and_connect(
+        &adb,
+        endpoint,
+        code,
+        PAIRING_TIMEOUT,
+        &mut delegate,
+    )?;
+
+    Ok(device.display_name)
+}
+
+fn run_mock_code_pairing(
+    shared: &Arc<Mutex<Shared>>,
+    ctx: &Context,
+    cancel: &Arc<AtomicBool>,
+    mock: mock::MockPairing,
+) -> anyhow::Result<String> {
+    let mut delegate = AppPairingDelegate {
+        shared,
+        ctx,
+        cancel,
+        adb_work: None,
+    };
+    let steps = [
+        (
+            PairingProgressKind::CompletingPairing,
+            "Pairing",
+            "Completing pairing with the 6-digit code.",
+        ),
+        (
+            PairingProgressKind::Connecting,
+            "Connecting",
+            "Opening a wireless debugging connection.",
+        ),
+        (
+            PairingProgressKind::Verifying,
+            "Verifying",
+            "Checking that the device answers over adb.",
+        ),
+    ];
+    for (kind, title, detail) in steps {
+        delegate.on_event(PairingEvent::Progress(
+            PairingProgress::new(kind, title, detail).endpoint(mock::PHONE_ENDPOINT),
+        ))?;
+        delegate.sleep(Duration::from_millis(600))?;
+    }
+    match mock.outcome {
+        mock::Outcome::Failure => {
+            anyhow::bail!("Mock pairing failed: the device rejected the pairing code.")
+        }
+        mock::Outcome::Success => {
+            let mut state = shared.lock().unwrap();
+            if !state
+                .mock_devices
+                .iter()
+                .any(|device| device.serial == mock::PHONE_ENDPOINT)
+            {
+                state.mock_devices.push(DeviceInfo {
+                    serial: mock::PHONE_ENDPOINT.to_string(),
+                    mirror_key: mock::PHONE_ENDPOINT.to_string(),
+                    name: "Pixel Watch 3".to_string(),
+                    ready: true,
+                    state: "device".to_string(),
+                    is_emulator: false,
+                    is_watch: true,
+                    android_version: "15".to_string(),
+                    wireless: true,
+                });
+            }
+            Ok("Pixel Watch 3".to_string())
+        }
+    }
+}
+
 /// Feeds the app's pairing delegate a scripted pairing: the same events a real
 /// pairing produces, with a simulated scan instead of mDNS and adb.
 fn run_mock_pairing(
@@ -1744,6 +2004,7 @@ fn run_mock_pairing(
                     ready: true,
                     state: "device".to_string(),
                     is_emulator: false,
+                    is_watch: false,
                     android_version: "16".to_string(),
                     wireless: true,
                 });
@@ -2378,6 +2639,7 @@ mod tests {
             ready,
             state: if ready { "device" } else { "offline" }.to_string(),
             is_emulator,
+            is_watch: false,
             android_version: String::new(),
             wireless: false,
         }
@@ -2429,6 +2691,31 @@ mod tests {
 
         assert!(pairing_session_owns_cancel(&state, &active_cancel));
         assert!(!pairing_session_owns_cancel(&state, &stale_cancel));
+    }
+
+    #[test]
+    fn watch_mirror_options_enable_round_frame_and_cap_height() {
+        let mut watch = device_info("192.168.1.44:37123", false, true);
+        watch.name = "Pixel Watch 3".to_string();
+        watch.is_watch = true;
+
+        let defaults = PairOptions {
+            height: 1071,
+            gap: 12,
+            android_title: "Android".into(),
+            iphone_title: "iPhone".into(),
+            touch_pointer: true,
+            on_top: true,
+            round: false,
+        };
+        let watch_opts = effective_mirror_options(&watch, defaults.clone());
+        assert!(watch_opts.round);
+        assert_eq!(watch_opts.height, 420);
+        assert_eq!(watch_opts.android_title, "Pixel Watch 3");
+
+        let phone = device_info("5C020DLCH0007Q", false, true);
+        let phone_opts = effective_mirror_options(&phone, defaults.clone());
+        assert_eq!(phone_opts, defaults);
     }
 
     #[test]

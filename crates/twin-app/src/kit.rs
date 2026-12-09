@@ -145,6 +145,7 @@ pub fn row_divider(ui: &mut Ui) {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Glyph {
     Android,
+    Watch,
     Play,
     Stop,
     Bin,
@@ -258,6 +259,19 @@ pub fn paint_glyph(painter: &Painter, rect: Rect, glyph: Glyph, color: Color32) 
             polyline(&head, 2.0);
             polyline(&[at(7.0, 7.0), at(9.0, 10.0)], 2.0);
             polyline(&[at(17.0, 7.0), at(15.0, 10.0)], 2.0);
+        }
+        Glyph::Watch => {
+            // Round watch dial with top and bottom straps and hands
+            polyline(
+                &[at(9.0, 6.2), at(9.6, 3.0), at(14.4, 3.0), at(15.0, 6.2)],
+                1.8,
+            );
+            polyline(
+                &[at(9.0, 17.8), at(9.6, 21.0), at(14.4, 21.0), at(15.0, 17.8)],
+                1.8,
+            );
+            painter.circle_stroke(at(12.0, 12.0), 6.2 * unit, line(2.0));
+            polyline(&[at(12.0, 9.2), at(12.0, 12.0), at(14.2, 13.0)], 1.6);
         }
         Glyph::Refresh => {
             use std::f32::consts::PI;
