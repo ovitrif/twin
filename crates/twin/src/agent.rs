@@ -610,6 +610,69 @@ fn session_list(limit: usize, json: bool) -> Result<()> {
     Ok(())
 }
 
+/// Extracts the stable hardware serial from either a USB serial (`48081JEAYW07ET`)
+/// or a wireless TLS mDNS serial (`adb-48081JEAYW07ET-K6BYwT._adb-tls-connect._tcp`).
+fn hardware_serial_key(serial: &str) -> String {
+    if let Some(rest) = serial.strip_prefix("adb-")
+        && let Some((hw, _)) = rest.split_once('-')
+        && !hw.is_empty()
+    {
+        return hw.to_string();
+    }
+    serial.to_string()
+}
+
+/// Spawns a resilient ADB logcat tail that never hangs on `- waiting for device -`
+/// and automatically follows a device when it switches between USB and Wi-Fi TLS serials.
+fn spawn_resilient_adb_log_tail(
+    adb_path: &str,
+    serial: &str,
+    stdout_file: File,
+    stderr_file: File,
+) -> std::io::Result<std::process::Child> {
+    let hw = hardware_serial_key(serial);
+    #[cfg(unix)]
+    {
+        const ADB_LOOP_SCRIPT: &str = r#"trap 'kill $child 2>/dev/null; exit 0' TERM INT
+adb="$1"; orig="$2"; hw="$3"
+while true; do
+  cur=$("$adb" devices 2>/dev/null | awk -v o="$orig" -v h="$hw" '
+    $2 == "device" {
+      if ($1 == o) { exact = $1 }
+      if ($1 == h) { usb = $1 }
+      if (index($1, "adb-" h "-") == 1) { wifi = $1 }
+    }
+    END {
+      if (exact != "") print exact;
+      else if (usb != "") print usb;
+      else if (wifi != "") print wifi;
+    }')
+  if [ -n "$cur" ]; then
+    "$adb" -s "$cur" logcat -v time -T 1 &
+    child=$!
+    wait $child
+  fi
+  sleep 2
+done"#;
+        Command::new("/bin/sh")
+            .args(["-c", ADB_LOOP_SCRIPT, "_", adb_path, serial, &hw])
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(stdout_file))
+            .stderr(Stdio::from(stderr_file))
+            .spawn()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = hw;
+        Command::new(adb_path)
+            .args(["-s", serial, "logcat", "-v", "time", "-T", "1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(stdout_file))
+            .stderr(Stdio::from(stderr_file))
+            .spawn()
+    }
+}
+
 /// Spawns a resilient background log-tail command that auto-reconnects after a
 /// brief USB/Wi-Fi drop and cleanly kills its child when receiving SIGTERM.
 fn spawn_resilient_log_tail(
@@ -678,12 +741,7 @@ fn start_log_tails(
         } else if let (Some(adb), Some(serial)) = (&adb, dev.id.as_deref()) {
             // `-T 1` starts from now so the session log begins cleanly at QA start
             let adb_str = adb.path().to_string_lossy().to_string();
-            if let Ok(child) = spawn_resilient_log_tail(
-                &adb_str,
-                &["-s", serial, "logcat", "-v", "time", "-T", "1"],
-                file,
-                err_file,
-            ) {
+            if let Ok(child) = spawn_resilient_adb_log_tail(&adb_str, serial, file, err_file) {
                 entries.push(LogPidEntry {
                     device: dev.kind.clone(),
                     pid: child.id(),
@@ -1438,5 +1496,18 @@ mod tests {
         assert!(!display_zero_is_non_interactive(
             "  NonInteractiveDisplays:\n    14\n  Configuration:\n"
         ));
+    }
+
+    #[test]
+    fn extracts_hardware_serial_from_usb_and_wifi_tls_serials() {
+        assert_eq!(hardware_serial_key("48081JEAYW07ET"), "48081JEAYW07ET");
+        assert_eq!(
+            hardware_serial_key("adb-48081JEAYW07ET-K6BYwT._adb-tls-connect._tcp"),
+            "48081JEAYW07ET"
+        );
+        assert_eq!(
+            hardware_serial_key("192.168.68.70:43683"),
+            "192.168.68.70:43683"
+        );
     }
 }
