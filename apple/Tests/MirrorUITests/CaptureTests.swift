@@ -278,4 +278,63 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(pausedRing.color, .systemOrange)
         XCTAssertNotEqual(liveRing.color, pausedRing.color, "Paused border ring must clearly differ from live red recording")
     }
+
+    func testScreenChangeDetectorEmitsAfterChangeSettles() {
+        var detector = ScreenChangeDetector(changeThreshold: 0.02, settleInterval: 0.4, maxAnimationInterval: 2.0)
+        let dark = [UInt8](repeating: 20, count: 256)
+        let bright = [UInt8](repeating: 200, count: 256)
+        XCTAssertNil(detector.observe(dark, at: 10.0))
+        XCTAssertNil(detector.observe(dark, at: 10.25))
+        // Screen changes at 10.5 — does not emit immediately while animating
+        XCTAssertNil(detector.observe(bright, at: 10.5))
+        XCTAssertNil(detector.observe(bright, at: 10.75))
+        // Once settled past settleInterval (10.5 + 0.4), emits the diff
+        let diff = detector.observe(bright, at: 11.0)
+        XCTAssertNotNil(diff)
+        XCTAssertGreaterThan(diff ?? 0, 0.5)
+        // Stable afterwards: no duplicate emission
+        XCTAssertNil(detector.observe(bright, at: 11.5))
+    }
+
+    func testAgentSessionStoreSeparatesLiveAndNamedSessionsAndActors() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("twin-sess-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = AgentSessionStore(root: root)
+        XCTAssertEqual(store.activeDirectory().id, "live")
+        XCTAssertFalse(store.activeDirectory().isNamed)
+
+        store.recordAction(actor: .human, device: "watch", title: "Watch", kind: "tap", extra: ["x": 0.5, "y": 0.5])
+        store.recordAction(actor: .agent, device: "iphone", title: "iPhone", kind: "button", extra: ["button": "home"])
+        store.flushForTesting()
+
+        let liveEvents = try String(contentsOf: store.liveDirectory.appendingPathComponent("events.jsonl"), encoding: .utf8)
+            .split(separator: "\n")
+        XCTAssertEqual(liveEvents.count, 2)
+        XCTAssertTrue(liveEvents[0].contains("\"actor\":\"human\""))
+        XCTAssertTrue(liveEvents[1].contains("\"actor\":\"agent\""))
+
+        // Pointing `current` at a named session routes subsequent events there
+        let named = root.appendingPathComponent("2026-12-09_qa-run", isDirectory: true)
+        try FileManager.default.createDirectory(at: named, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: store.currentLink, withDestinationURL: named)
+        XCTAssertEqual(store.activeDirectory().id, "2026-12-09_qa-run")
+        XCTAssertTrue(store.activeDirectory().isNamed)
+
+        store.recordAction(actor: .agent, device: "android", title: "Pixel", kind: "tap", extra: ["x": 0.2, "y": 0.8])
+        store.flushForTesting()
+        let namedEvents = try String(contentsOf: named.appendingPathComponent("events.jsonl"), encoding: .utf8)
+        XCTAssertTrue(namedEvents.contains("\"device\":\"android\""))
+        XCTAssertTrue(namedEvents.contains("\"actor\":\"agent\""))
+    }
+
+    func testAgentInputNormalizeSupportsNormalizedAndPixelCoordinates() {
+        let screen = CGSize(width: 1080, height: 2400)
+        let norm = AgentInputController.normalize(x: 0.5, y: 0.25, screenSize: screen)
+        XCTAssertEqual(norm.x, 0.5, accuracy: 0.001)
+        XCTAssertEqual(norm.y, 0.25, accuracy: 0.001)
+
+        let px = AgentInputController.normalize(x: 540, y: 1200, screenSize: screen)
+        XCTAssertEqual(px.x, 0.5, accuracy: 0.001)
+        XCTAssertEqual(px.y, 0.5, accuracy: 0.001)
+    }
 }

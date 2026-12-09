@@ -2,13 +2,19 @@ import AppKit
 import AVFoundation
 import CoreImage
 
-/// A phone or watch the window shows, for capturing it
+/// A phone or watch the window shows, for capturing or controlling it
 struct CapturedPhone {
     var side: PairSide
     var view: MirrorView
     var title: String
     var scale: CGFloat = 1
     var cornerRatio: CGFloat? = nil
+    /// ADB serial or iPhone UDID when known
+    var deviceId: String? = nil
+
+    var isWatch: Bool { cornerRatio == 0.5 }
+    /// Stable device key used in CLI commands and session traces (`android`, `iphone`, `watch`)
+    var deviceKey: String { isWatch ? "watch" : (side == .android ? "android" : "iphone") }
 }
 
 /// A capture just saved

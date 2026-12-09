@@ -346,12 +346,14 @@ public final class PairDelegate: NSObject, NSApplicationDelegate {
             var sources: [CapturedPhone] = []
             if self.pair.showsAndroid {
                 sources.append(CapturedPhone(side: .android, view: self.pair.android, title: self.options.androidTitle,
-                                             scale: 1, cornerRatio: self.options.round ? 0.5 : nil))
+                                             scale: 1, cornerRatio: self.options.round ? 0.5 : nil,
+                                             deviceId: self.options.serial))
             }
             if self.pair.showsIPhone {
                 sources.append(CapturedPhone(side: .iphone, view: self.pair.iphone, title: self.options.iphoneTitle,
                                              scale: self.options.secondScale,
-                                             cornerRatio: self.options.secondRound ? 0.5 : nil))
+                                             cornerRatio: self.options.secondRound ? 0.5 : nil,
+                                             deviceId: self.options.secondSerial ?? self.options.udid))
             }
             return sources
         }, gapRatio: { [weak self] in
@@ -359,6 +361,17 @@ public final class PairDelegate: NSObject, NSApplicationDelegate {
             let long = self.pair.long(fitting: self.pair.bounds.size)
             return long > 0 ? self.pair.gap / long : 12.0 / 900
         }, cornerRatio: { [weak self] in self?.pair.cornerRatio ?? 0.14 })
+
+        let androidKey = options.round ? "watch" : "android"
+        let androidTitle = options.androidTitle
+        pair.android.onHumanAction = { [weak self] kind, extra in
+            self?.capture?.recordHumanAction(device: androidKey, title: androidTitle, kind: kind, extra: extra)
+        }
+        let rightKey = options.secondRound ? "watch" : "iphone"
+        let rightTitle = options.iphoneTitle
+        pair.iphone.onHumanAction = { [weak self] kind, extra in
+            self?.capture?.recordHumanAction(device: rightKey, title: rightTitle, kind: kind, extra: extra)
+        }
 
         startAndroid()
         if options.hasIPhone {
@@ -582,9 +595,16 @@ public final class PairDelegate: NSObject, NSApplicationDelegate {
         return androidInput
     }
 
-    @objc private func home() { activeInput?.button("home") }
-    @objc private func lock() { activeInput?.button("lock") }
-    @objc private func back() { activeInput?.button("back") }
+    private func recordMenuButton(_ name: String) {
+        let isRight = (window.firstResponder as? MirrorView) === pair.iphone || (!pair.showsAndroid && pair.showsIPhone)
+        let key = isRight ? (options.secondRound ? "watch" : "iphone") : (options.round ? "watch" : "android")
+        let title = isRight ? options.iphoneTitle : options.androidTitle
+        capture?.recordHumanAction(device: key, title: title, kind: "button", extra: ["button": name])
+    }
+
+    @objc private func home() { activeInput?.button("home"); recordMenuButton("home") }
+    @objc private func lock() { activeInput?.button("lock"); recordMenuButton("lock") }
+    @objc private func back() { activeInput?.button("back"); recordMenuButton("back") }
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 

@@ -4033,6 +4033,10 @@ impl App {
                     changed |=
                         kit::toggle(ui, &mut self.settings.agent_ui, "Agents read the iPhone");
                 });
+                setting_row(ui, "Agents control devices", true, |ui| {
+                    changed |=
+                        kit::toggle(ui, &mut self.settings.agent_input, "Agents control devices");
+                });
             });
 
             ui.add_space(16.0);

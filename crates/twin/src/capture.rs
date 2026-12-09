@@ -40,12 +40,12 @@ pub enum RecordAction {
     Stop,
 }
 
-fn socket_folder() -> Option<PathBuf> {
+pub(crate) fn socket_folder() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state/twin"))
 }
 
 /// Capture sockets in `folder`, newest first
-fn sockets(folder: &Path) -> Vec<PathBuf> {
+pub(crate) fn sockets(folder: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -69,7 +69,7 @@ fn sockets(folder: &Path) -> Vec<PathBuf> {
 }
 
 /// Parses a reply line: the text after `ok`, or the error after `error`
-fn parse_reply(line: &str) -> Result<String> {
+pub(crate) fn parse_reply(line: &str) -> Result<String> {
     let line = line.trim_end();
     if let Some(rest) = line.strip_prefix("ok") {
         return Ok(rest.trim_start().to_string());
@@ -84,7 +84,11 @@ fn parse_reply(line: &str) -> Result<String> {
 }
 
 #[cfg(unix)]
-fn request(socket: &Path, line: &str, timeout: std::time::Duration) -> std::io::Result<String> {
+pub(crate) fn request(
+    socket: &Path,
+    line: &str,
+    timeout: std::time::Duration,
+) -> std::io::Result<String> {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
 
@@ -98,7 +102,7 @@ fn request(socket: &Path, line: &str, timeout: std::time::Duration) -> std::io::
 }
 
 #[cfg(not(unix))]
-fn request(_: &Path, _: &str, _: std::time::Duration) -> std::io::Result<String> {
+pub(crate) fn request(_: &Path, _: &str, _: std::time::Duration) -> std::io::Result<String> {
     Err(std::io::Error::other("capture needs Twin Mirror on macOS"))
 }
 

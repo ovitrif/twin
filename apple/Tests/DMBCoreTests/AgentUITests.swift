@@ -12,3 +12,11 @@ import Testing
     #expect(AgentUI.allowed(config: "# agent_ui = false\n") == true)
     #expect(AgentUI.allowed(config: "[other]\nagent_ui = false\n") == true)
 }
+
+@Test func agentInputDefaultsOnAndReadsTOML() {
+    #expect(AgentUI.inputAllowed(config: "") == true)
+    #expect(AgentUI.inputAllowed(config: "agent_input = true\n") == true)
+    #expect(AgentUI.inputAllowed(config: "agent_input = false\n") == false)
+    #expect(AgentUI.inputAllowed(config: "agent_input = false # off\n") == false)
+    #expect(AgentUI.inputAllowed(config: "[section]\nagent_input = false\n") == true)
+}

@@ -110,6 +110,18 @@ twin iphone devices --serial SERIAL   # that Android phone beside the iPhone
 twin iphone ui --json    # what is on the iPhone's screen, for agents
 twin shot [both|android|iphone]          # screenshot the open mirror window; prints the PNG's path
 twin record start|stop [both|android|iphone]   # record it; stop prints the MP4's path
+twin ui [android|watch|iphone] [--json] [--diff]   # live UI hierarchy (Android, Wear OS, iPhone)
+twin tap <device> <x> <y> [--hold MS]              # tap via Twin Mirror (0..1 or pixels; no WDA on iOS)
+twin swipe <device> <x1> <y1> <x2> <y2> [--ms MS]  # swipe via Twin Mirror
+twin type <device> <text>                          # type into the mirrored device
+twin key <device> <enter|backspace|...>            # send a navigation/control key
+twin button <device> <home|back|lock>              # press a hardware button
+twin session start [name]                          # start a QA session under ~/.local/state/twin/sessions/
+twin session stop|status|list                      # stop, inspect, or list QA sessions
+twin wait [--device D] [--for screen|log|action] [--match PAT]  # block until a screen settles or log matches
+twin trace [--since 60s] [--actor human|agent]     # chronological human + agent actions and screen changes
+twin logs [device] [--tail 80] [--match PAT]       # read session device logs
+twin events [--follow]                             # stream NDJSON events
 ```
 
 The `twin` CLI mirrors with `scrcpy` from your PATH: borderless at 480x1071 with
@@ -158,18 +170,21 @@ permission and stay sharp at the phones' resolution. They go to
 mirror window: `twin shot iphone`, `twin record start`, then `twin record stop` prints the
 saved file. `pixel` names the Android phone too.
 
-## The iPhone's screen for agents
+## Agent support & AI-assisted QA
 
-`twin iphone ui` lists what is on the iPhone's screen: each element's label, value,
-traits (Button, Header, Static Text…) and accessibility identifier; `--json` prints them
-as one array. It reads them the way VoiceOver does, through the accessibility inspector
-service Xcode's Accessibility Inspector uses, over USB and with nothing installed on the
-phone. Reading walks every element, so a long list scrolls through and back to its top;
-a screen of about 50 elements takes 2 to 4 seconds. It works while the phone is mirrored.
+Twin gives AI agents direct, first-class access to the physical Android phones, Wear OS watches, and iPhones open in Twin Mirror — no WebDriverAgent on iOS and no blind 15–30 second polling loops:
 
-The list has no screen positions, and it cannot press elements: the inspector only
-presses elements in apps built for development. To stop agents reading the screen, turn
-off "Agents read the iPhone" in Settings.
+- **Control with visual feedback:** `twin tap`, `swipe`, `type`, `key`, and `button` route through the mirror's live input pipes (scrcpy on Android/Wear OS, CoreDevice HID on iOS). Every agent tap or swipe flashes a cyan touch indicator on the mirror window and logs as `actor: "agent"`, while your own clicks and typing log as `actor: "human"`. Toggle **Agents control devices** in Settings (on by default).
+- **Unified UI inspection:** `twin ui [android|watch|iphone] --json` returns the live UI tree — Android/Wear OS via `uiautomator` with tap-ready coordinates and `--diff`, and iPhone via CoreDevice's accessibility inspector (`Agents read the iPhone` in Settings).
+- **QA sessions & reactive watching:** Twin Mirror continuously tracks settled visual screen changes and actions into `~/.local/state/twin/sessions/live/`. Run `twin session start <name>` to isolate a QA run in its own timestamped subfolder with automatic device log tails (`logs/<device>.log`), settled screenshots (`screens/`), and `events.jsonl`. Use `twin wait` to wake up as soon as a screen settles or a log pattern hits, and `twin trace --since 60s` to review exactly what you or the agent did.
+- **Agent skill:** Install the reusable `twin` skill from [ovitrif/ostack](https://github.com/ovitrif/ostack):
+
+```sh
+npx skills add ovitrif/ostack --skill twin -g
+```
+
+### Open ideas / TODO
+- [ ] `twin mcp`: optional thin MCP server exposing the same CLI device-control, UI, trace, and reactive-watch actions as MCP tools/resources when needed.
 
 ## Build from source
 

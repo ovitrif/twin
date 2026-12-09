@@ -104,8 +104,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         capture = WindowCapture(window: window, sources: { [weak self] in
             guard let self else { return [] }
-            return [CapturedPhone(side: .iphone, view: self.view, title: self.options.title ?? "iPhone")]
+            return [CapturedPhone(side: .iphone, view: self.view, title: self.options.title ?? "iPhone",
+                                  deviceId: self.options.udid)]
         }, gapRatio: { 0 }, cornerRatio: { [weak self] in self?.styler.cornerRatio ?? 0.14 })
+
+        let deviceTitle = options.title ?? "iPhone"
+        view.onHumanAction = { [weak self] kind, extra in
+            self?.capture?.recordHumanAction(device: "iphone", title: deviceTitle, kind: kind, extra: extra)
+        }
 
         if let replay = options.replay {
             source = ReplaySource(urls: replay.split(separator: ",").map { URL(fileURLWithPath: String($0)) })
@@ -215,8 +221,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         styler.applyStyle()
     }
 
-    @objc private func home() { input?.button("home") }
-    @objc private func lock() { input?.button("lock") }
+    @objc private func home() {
+        input?.button("home")
+        capture?.recordHumanAction(device: "iphone", title: options.title ?? "iPhone", kind: "button", extra: ["button": "home"])
+    }
+    @objc private func lock() {
+        input?.button("lock")
+        capture?.recordHumanAction(device: "iphone", title: options.title ?? "iPhone", kind: "button", extra: ["button": "lock"])
+    }
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     public func applicationWillTerminate(_ notification: Notification) {

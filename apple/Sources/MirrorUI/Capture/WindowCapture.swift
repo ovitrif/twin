@@ -5,6 +5,8 @@ import AppKit
 /// record` use
 final class WindowCapture: NSObject, NSMenuItemValidation {
     let capturer = Capturer()
+    let sessionStore = AgentSessionStore()
+    private let watcher: ScreenWatcher
     private let bar: CaptureBar
     private let server: CaptureServer
 
@@ -15,6 +17,7 @@ final class WindowCapture: NSObject, NSMenuItemValidation {
         capturer.sources = sources
         capturer.gapRatio = gapRatio
         capturer.cornerRatio = cornerRatio
+        watcher = ScreenWatcher(sources: sources, store: sessionStore)
         bar = CaptureBar(window: window, capturer: capturer)
         bar.panes = { sources().map { ($0.side, $0.view.frame, $0.title, $0.cornerRatio == 0.5) } }
         bar.views = { sources().map { ($0.side, $0.view) } }
@@ -26,14 +29,24 @@ final class WindowCapture: NSObject, NSMenuItemValidation {
             if CaptureBar.testing, line.hasPrefix("ui ") {
                 return reply(self.bar.test(line.split(separator: " ").dropFirst().map(String.init)))
             }
+            if AgentInputController.handle(line, phones: sources(), store: self.sessionStore, reply: reply) {
+                return
+            }
             CaptureServer.handle(line, capturer: self.capturer, reply: reply)
         }
         server.start()
+        watcher.start()
         addMenu()
     }
 
-    /// Saves a recording in progress and closes the socket
+    /// Records a direct user action on one of the window's mirrored devices
+    func recordHumanAction(device: String, title: String, kind: String, extra: [String: Any] = [:]) {
+        sessionStore.recordAction(actor: .human, device: device, title: title, kind: kind, extra: extra)
+    }
+
+    /// Saves a recording in progress, stops watching and closes the socket
     func quit() {
+        watcher.stop()
         capturer.finishBeforeQuit()
         server.stop()
     }

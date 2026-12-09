@@ -1,5 +1,7 @@
+mod agent;
 mod capture;
 mod ui;
+mod ui_tree;
 
 use std::collections::HashSet;
 use std::env;
@@ -207,6 +209,161 @@ enum CliCommand {
             help = "Which phones: both (default), android (or pixel), iphone"
         )]
         target: Option<capture::Target>,
+    },
+
+    /// Inspect the live UI hierarchy for Android, Wear OS, or iPhone
+    #[command(about = "Inspect the live UI tree (Android, Wear OS, iPhone)")]
+    Ui {
+        /// Device to inspect: android (or pixel), watch, iphone, or serial/title
+        device: Option<String>,
+        /// Output structured JSON (matching Android CLI layout format)
+        #[arg(long)]
+        json: bool,
+        /// Return only elements that changed since the last `twin ui` call
+        #[arg(long)]
+        diff: bool,
+        /// Include empty non-interactive layout containers (Android)
+        #[arg(long)]
+        all: bool,
+    },
+
+    /// Tap a mirrored device at normalized (0..1) or pixel coordinates
+    #[command(about = "Tap a mirrored device (Android, Wear OS, or iPhone)")]
+    Tap {
+        /// Device: android (or pixel), watch, iphone, or auto
+        device: String,
+        /// X coordinate (0..1 normalized or pixels > 1)
+        x: f64,
+        /// Y coordinate (0..1 normalized or pixels > 1)
+        y: f64,
+        /// Press duration in milliseconds (for long-press / hold)
+        #[arg(long)]
+        hold: Option<u64>,
+    },
+
+    /// Swipe on a mirrored device between normalized (0..1) or pixel coordinates
+    #[command(about = "Swipe on a mirrored device (Android, Wear OS, or iPhone)")]
+    Swipe {
+        /// Device: android (or pixel), watch, iphone, or auto
+        device: String,
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        /// Swipe duration in milliseconds (default 320)
+        #[arg(long)]
+        ms: Option<u64>,
+    },
+
+    /// Type text into a mirrored device
+    #[command(about = "Type text into a mirrored device")]
+    Type {
+        /// Device: android (or pixel), watch, iphone, or auto
+        device: String,
+        /// Text to type
+        text: String,
+    },
+
+    /// Send a navigation or control key (enter, backspace, delete, tab, escape, up, down, left, right)
+    #[command(about = "Send a key to a mirrored device")]
+    Key {
+        /// Device: android (or pixel), watch, iphone, or auto
+        device: String,
+        /// Key name: enter, backspace, delete, tab, escape, up, down, left, right
+        key: String,
+    },
+
+    /// Press a hardware button (home, back, lock) on a mirrored device
+    #[command(about = "Press a device button (home, back, lock)")]
+    Button {
+        /// Device: android (or pixel), watch, iphone, or auto
+        device: String,
+        /// Button: home, back, lock
+        button: String,
+    },
+
+    /// Manage QA session folders under ~/.local/state/twin/sessions/
+    #[command(about = "Start, stop, inspect, or list QA sessions with screens and device logs")]
+    Session {
+        #[command(subcommand)]
+        command: agent::SessionCommand,
+    },
+
+    /// Show chronological human and agent actions plus screen changes
+    #[command(about = "Show chronological human vs agent actions and screen changes")]
+    Trace {
+        /// Time window (e.g. 60s, 2m, 1h)
+        #[arg(long)]
+        since: Option<String>,
+        /// Filter by actor: all, human, agent
+        #[arg(long, value_enum, default_value_t = agent::ActorFilter::All)]
+        actor: agent::ActorFilter,
+        /// Filter by device (android, watch, iphone)
+        #[arg(long)]
+        device: Option<String>,
+        /// Explicit session id (defaults to active session or rolling live)
+        #[arg(long)]
+        session: Option<String>,
+        /// Maximum number of events to print
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Read session device logs (or live logcat fallback)
+    #[command(about = "Read mirrored device logs from the active QA session")]
+    Logs {
+        /// Device: android, watch, iphone
+        device: Option<String>,
+        /// Number of lines from the end
+        #[arg(long, default_value_t = 80)]
+        tail: usize,
+        /// Case-insensitive filter (supports `|` alternation, e.g. `error|payment`)
+        #[arg(long, name = "match")]
+        pattern: Option<String>,
+        /// Explicit session id
+        #[arg(long)]
+        session: Option<String>,
+    },
+
+    /// Block until a screen settles, a log matches, or an action happens
+    #[command(about = "Wait reactively for a screen change, log match, or action")]
+    Wait {
+        /// Device: both (default), android, watch, iphone
+        #[arg(long)]
+        device: Option<String>,
+        /// What to wait for: any (default), screen, log, action
+        #[arg(long = "for", value_enum, default_value_t = agent::WaitFor::Any)]
+        wait_for: agent::WaitFor,
+        /// Log filter pattern (supports `|` alternation)
+        #[arg(long, name = "match")]
+        pattern: Option<String>,
+        /// Seconds to wait before returning timeout
+        #[arg(long, default_value_t = 60)]
+        timeout: u64,
+        /// Explicit session id
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Print or follow structured NDJSON events (actions + screen changes)
+    #[command(about = "Print or follow live NDJSON device events")]
+    Events {
+        /// Filter by device (android, watch, iphone)
+        #[arg(long)]
+        device: Option<String>,
+        /// Only events within this recent window (e.g. 60s, 5m)
+        #[arg(long)]
+        since: Option<String>,
+        /// Keep streaming new events as they arrive
+        #[arg(long)]
+        follow: bool,
+        /// Explicit session id
+        #[arg(long)]
+        session: Option<String>,
     },
 }
 
@@ -471,6 +628,78 @@ fn handle_cli_command(command: &CliCommand, args: &Args) -> Result<()> {
         CliCommand::App => launch_app(),
         CliCommand::Shot { target } => capture::shot(*target),
         CliCommand::Record { action, target } => capture::record(*action, *target),
+        CliCommand::Ui {
+            device,
+            json,
+            diff,
+            all,
+        } => ui_tree::run(device.as_deref(), *json, *diff, *all, args.adb.clone()),
+        CliCommand::Tap { device, x, y, hold } => agent::tap(device, *x, *y, *hold),
+        CliCommand::Swipe {
+            device,
+            x1,
+            y1,
+            x2,
+            y2,
+            ms,
+        } => agent::swipe(device, *x1, *y1, *x2, *y2, *ms),
+        CliCommand::Type { device, text } => agent::type_text(device, text),
+        CliCommand::Key { device, key } => agent::key(device, key),
+        CliCommand::Button { device, button } => agent::button(device, button),
+        CliCommand::Session { command } => agent::handle_session(command, args.adb.clone()),
+        CliCommand::Trace {
+            since,
+            actor,
+            device,
+            session,
+            limit,
+            json,
+        } => agent::trace(
+            since.as_deref(),
+            *actor,
+            device.as_deref(),
+            session.as_deref(),
+            *limit,
+            *json,
+        ),
+        CliCommand::Logs {
+            device,
+            tail,
+            pattern,
+            session,
+        } => agent::logs(
+            device.as_deref(),
+            *tail,
+            pattern.as_deref(),
+            session.as_deref(),
+            args.adb.clone(),
+        ),
+        CliCommand::Wait {
+            device,
+            wait_for,
+            pattern,
+            timeout,
+            session,
+            json,
+        } => agent::wait_for_event(
+            device.as_deref(),
+            *wait_for,
+            pattern.as_deref(),
+            *timeout,
+            session.as_deref(),
+            *json,
+        ),
+        CliCommand::Events {
+            device,
+            since,
+            follow,
+            session,
+        } => agent::events(
+            device.as_deref(),
+            since.as_deref(),
+            *follow,
+            session.as_deref(),
+        ),
         CliCommand::Iphone { args: dmb_args } => {
             let dmb = Dmb::resolve().context("iPhone mirroring needs Twin.app on macOS")?;
             let status = dmb.run(dmb_args, args.adb.clone())?;
