@@ -2338,4 +2338,32 @@ mod tests {
             }) if p == "NFC"
         ));
     }
+
+    #[test]
+    fn session_start_accepts_repeatable_process_and_raw_syslog_flags() {
+        let parsed = Args::try_parse_from([
+            "twin",
+            "session",
+            "start",
+            "qa-ios",
+            "--process",
+            "Bitkit",
+            "--process",
+            "BitkitNotification",
+            "--raw-syslog",
+        ])
+        .unwrap();
+        assert!(matches!(
+            parsed.command,
+            Some(CliCommand::Session {
+                command: agent::SessionCommand::Start {
+                    name: Some(ref n),
+                    ref processes,
+                    raw_syslog: true,
+                    no_logs: false,
+                    ..
+                }
+            }) if n == "qa-ios" && processes == &vec!["Bitkit".to_string(), "BitkitNotification".to_string()]
+        ));
+    }
 }

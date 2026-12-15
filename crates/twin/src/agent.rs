@@ -51,6 +51,12 @@ pub enum SessionCommand {
     Start {
         /// Optional short name for the session subfolder (e.g. mainnet-qa)
         name: Option<String>,
+        /// Filter iPhone syslog by process name (repeatable, e.g. --process Bitkit --process BitkitNotification)
+        #[arg(long = "process")]
+        processes: Vec<String>,
+        /// Disable default iPhone syslog noise filters (-K -q) to capture raw kernel and system daemon logs
+        #[arg(long)]
+        raw_syslog: bool,
         /// Do not spawn background device log tails
         #[arg(long)]
         no_logs: bool,
@@ -354,9 +360,18 @@ pub fn handle_session(cmd: &SessionCommand, adb_override: Option<PathBuf>) -> Re
     match cmd {
         SessionCommand::Start {
             name,
+            processes,
+            raw_syslog,
             no_logs,
             json,
-        } => session_start(name.as_deref(), *no_logs, *json, adb_override),
+        } => session_start(
+            name.as_deref(),
+            processes,
+            *raw_syslog,
+            *no_logs,
+            *json,
+            adb_override,
+        ),
         SessionCommand::Stop { json } => session_stop(*json),
         SessionCommand::Status { json } => session_status(*json),
         SessionCommand::List { limit, json } => session_list(*limit, *json),
@@ -365,6 +380,8 @@ pub fn handle_session(cmd: &SessionCommand, adb_override: Option<PathBuf>) -> Re
 
 fn session_start(
     name: Option<&str>,
+    processes: &[String],
+    raw_syslog: bool,
     no_logs: bool,
     json: bool,
     adb_override: Option<PathBuf>,
@@ -404,9 +421,16 @@ fn session_start(
         .flat_map(|w| w.devices.iter().cloned())
         .collect();
 
+    let ios_process_filter = normalize_process_filter(processes);
     let mut started_logs = Vec::new();
     if !no_logs {
-        started_logs = start_log_tails(&logs_dir, &devices, adb_override);
+        started_logs = start_log_tails(
+            &logs_dir,
+            &devices,
+            adb_override,
+            ios_process_filter.as_deref(),
+            raw_syslog,
+        );
         if !started_logs.is_empty() {
             let pids_path = dir.join("log-pids.json");
             let _ = fs::write(&pids_path, serde_json::to_vec_pretty(&started_logs)?);
@@ -421,6 +445,8 @@ fn session_start(
         "path": dir.display().to_string(),
         "devices": devices,
         "logs": started_logs,
+        "iosProcessFilter": ios_process_filter,
+        "rawSyslog": raw_syslog,
     });
     fs::write(dir.join("meta.json"), serde_json::to_vec_pretty(&meta)?)?;
 
@@ -673,19 +699,101 @@ done"#;
     }
 }
 
-/// Spawns a resilient background log-tail command that auto-reconnects after a
-/// brief USB/Wi-Fi drop and cleanly kills its child when receiving SIGTERM.
-fn spawn_resilient_log_tail(
+const IPHONE_EMPTY_FILTER_NOTICE_SECS: u64 = 30;
+
+/// Normalizes repeatable `--process` values (also splitting comma or pipe lists),
+/// trimming whitespace and deduplicating while preserving order, into `idevicesyslog -p`'s
+/// pipe-separated filter string.
+fn normalize_process_filter(processes: &[String]) -> Option<String> {
+    let mut unique = Vec::new();
+    for entry in processes {
+        for part in entry.split([',', '|']) {
+            let trimmed = part.trim();
+            if !trimmed.is_empty() && !unique.iter().any(|existing| existing == trimmed) {
+                unique.push(trimmed.to_string());
+            }
+        }
+    }
+    if unique.is_empty() {
+        None
+    } else {
+        Some(unique.join("|"))
+    }
+}
+
+/// Builds the argument vector for `idevicesyslog`: always strips ANSI colors,
+/// uses `-p` alone when a process filter is given (`idevicesyslog` rejects combining
+/// `-p` with `-K` or `-q`), and otherwise applies `-K -q` unless `--raw-syslog` is set.
+fn build_idevicesyslog_args(
+    udid: &str,
+    process_filter: Option<&str>,
+    raw_syslog: bool,
+) -> Vec<String> {
+    let mut args = vec![
+        "-u".to_string(),
+        udid.to_string(),
+        "--no-colors".to_string(),
+    ];
+    if let Some(filter) = process_filter {
+        args.push("-p".to_string());
+        args.push(filter.to_string());
+    } else if !raw_syslog {
+        args.push("-K".to_string());
+        args.push("-q".to_string());
+    }
+    args
+}
+
+/// Spawns a resilient background `idevicesyslog` tail that auto-reconnects after a
+/// brief USB drop, cleans up on SIGTERM, and — when `process_filter` is active —
+/// appends a diagnostic notice to `log_path` if no matching log lines arrive within
+/// `empty_notice_secs`.
+fn spawn_resilient_iphone_log_tail(
     program: &str,
-    args: &[&str],
+    args: &[String],
+    log_path: &Path,
+    process_filter: Option<&str>,
+    empty_notice_secs: u64,
     stdout_file: File,
     stderr_file: File,
 ) -> std::io::Result<std::process::Child> {
     #[cfg(unix)]
     {
-        const LOOP_SCRIPT: &str = r#"trap 'kill $child 2>/dev/null; exit 0' TERM INT; while true; do "$@" & child=$!; wait $child; sleep 2; done"#;
+        const IPHONE_LOOP_SCRIPT: &str = r#"watchdog=""
+child=""
+trap 'kill $child $watchdog 2>/dev/null; exit 0' TERM INT
+log_path="$1"
+proc_filter="$2"
+notice_secs="$3"
+shift 3
+if [ -n "$proc_filter" ] && [ "$notice_secs" -gt 0 ] 2>/dev/null; then
+  (
+    sleep "$notice_secs" &
+    sp=$!
+    trap 'kill $sp 2>/dev/null; exit 0' TERM INT
+    wait $sp
+    if ! grep -q -v -E '^(\[(connected|disconnected|twin)|[[:space:]]*$)' "$log_path" 2>/dev/null; then
+      printf '[twin] notice: no iPhone syslog lines matched process filter "%s" after %ss — verify the app is running and emits unified logs (os.Logger), or restart the session with --raw-syslog\n' "$proc_filter" "$notice_secs" >> "$log_path"
+    fi
+  ) &
+  watchdog=$!
+fi
+while true; do
+  "$@" &
+  child=$!
+  wait $child
+  sleep 2
+done"#;
         let mut cmd = Command::new("/bin/sh");
-        cmd.args(["-c", LOOP_SCRIPT, "_", program]);
+        cmd.args([
+            "-c",
+            IPHONE_LOOP_SCRIPT,
+            "_",
+            &log_path.to_string_lossy(),
+            process_filter.unwrap_or(""),
+            &empty_notice_secs.to_string(),
+            program,
+        ]);
         cmd.args(args);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::from(stdout_file))
@@ -694,6 +802,7 @@ fn spawn_resilient_log_tail(
     }
     #[cfg(not(unix))]
     {
+        let _ = (log_path, process_filter, empty_notice_secs);
         Command::new(program)
             .args(args)
             .stdin(Stdio::null())
@@ -707,6 +816,8 @@ fn start_log_tails(
     logs_dir: &Path,
     devices: &[MirroredDevice],
     adb_override: Option<PathBuf>,
+    ios_process_filter: Option<&str>,
+    raw_syslog: bool,
 ) -> Vec<LogPidEntry> {
     let adb = Adb::resolve(adb_override).ok();
     let mut entries = Vec::new();
@@ -728,14 +839,21 @@ fn start_log_tails(
             let Some(udid) = dev.id.as_deref() else {
                 continue;
             };
-            if let Ok(child) =
-                spawn_resilient_log_tail("idevicesyslog", &["-u", udid], file, err_file)
-            {
+            let args = build_idevicesyslog_args(udid, ios_process_filter, raw_syslog);
+            if let Ok(child) = spawn_resilient_iphone_log_tail(
+                "idevicesyslog",
+                &args,
+                &log_path,
+                ios_process_filter,
+                IPHONE_EMPTY_FILTER_NOTICE_SECS,
+                file,
+                err_file,
+            ) {
                 entries.push(LogPidEntry {
                     device: dev.kind.clone(),
                     pid: child.id(),
                     log_path: log_path.display().to_string(),
-                    command: format!("idevicesyslog -u {udid}"),
+                    command: format!("idevicesyslog {}", args.join(" ")),
                 });
             }
         } else if let (Some(adb), Some(serial)) = (&adb, dev.id.as_deref()) {
@@ -1509,5 +1627,116 @@ mod tests {
             hardware_serial_key("192.168.68.70:43683"),
             "192.168.68.70:43683"
         );
+    }
+
+    #[test]
+    fn normalizes_and_builds_idevicesyslog_args() {
+        assert_eq!(normalize_process_filter(&[]), None);
+        assert_eq!(
+            normalize_process_filter(&[
+                "Bitkit".to_string(),
+                " BitkitNotification , Bitkit ".to_string(),
+                "BitkitWidget|BitkitNotification".to_string(),
+            ]),
+            Some("Bitkit|BitkitNotification|BitkitWidget".to_string())
+        );
+
+        assert_eq!(
+            build_idevicesyslog_args("UDID1", None, false),
+            vec!["-u", "UDID1", "--no-colors", "-K", "-q"]
+        );
+        assert_eq!(
+            build_idevicesyslog_args("UDID1", Some("Bitkit|BitkitNotification"), false),
+            vec![
+                "-u",
+                "UDID1",
+                "--no-colors",
+                "-p",
+                "Bitkit|BitkitNotification"
+            ]
+        );
+        assert_eq!(
+            build_idevicesyslog_args("UDID1", None, true),
+            vec!["-u", "UDID1", "--no-colors"]
+        );
+        assert_eq!(
+            build_idevicesyslog_args("UDID1", Some("Bitkit"), true),
+            vec!["-u", "UDID1", "--no-colors", "-p", "Bitkit"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn iphone_log_tail_emits_notice_only_when_no_filtered_lines_arrive() {
+        let dir = std::env::temp_dir().join(format!("twin-ios-log-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // Case 1: Only the [connected:...] banner arrives -> notice emitted after 1s
+        let empty_log = dir.join("empty.log");
+        let f1 = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&empty_log)
+            .unwrap();
+        let f1_err = f1.try_clone().unwrap();
+        let mut c1 = spawn_resilient_iphone_log_tail(
+            "/bin/sh",
+            &[
+                "-c".to_string(),
+                "echo '[connected:UDID1]'; sleep 5".to_string(),
+            ],
+            &empty_log,
+            Some("Bitkit|BitkitNotification"),
+            1,
+            f1,
+            f1_err,
+        )
+        .unwrap();
+        thread::sleep(Duration::from_millis(1500));
+        let _ = Command::new("kill")
+            .args(["-TERM", &c1.id().to_string()])
+            .status();
+        let _ = c1.wait();
+        let empty_text = fs::read_to_string(&empty_log).unwrap();
+        assert!(
+            empty_text.contains("[twin] notice: no iPhone syslog lines matched process filter \"Bitkit|BitkitNotification\" after 1s"),
+            "expected empty-filter notice, got: {empty_text}"
+        );
+
+        // Case 2: A real app log line arrives -> no notice emitted
+        let active_log = dir.join("active.log");
+        let f2 = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&active_log)
+            .unwrap();
+        let f2_err = f2.try_clone().unwrap();
+        let mut c2 = spawn_resilient_iphone_log_tail(
+            "/bin/sh",
+            &[
+                "-c".to_string(),
+                "echo '[connected:UDID1]'; echo 'Dec 15 17:00:00 Bitkit[123] <Notice>: hello'; sleep 5".to_string(),
+            ],
+            &active_log,
+            Some("Bitkit"),
+            1,
+            f2,
+            f2_err,
+        )
+        .unwrap();
+        thread::sleep(Duration::from_millis(1500));
+        let _ = Command::new("kill")
+            .args(["-TERM", &c2.id().to_string()])
+            .status();
+        let _ = c2.wait();
+        let active_text = fs::read_to_string(&active_log).unwrap();
+        assert!(active_text.contains("Bitkit[123] <Notice>: hello"));
+        assert!(
+            !active_text.contains("[twin] notice:"),
+            "unexpected notice when real lines arrived: {active_text}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
