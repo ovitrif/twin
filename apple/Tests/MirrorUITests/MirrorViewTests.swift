@@ -240,3 +240,17 @@ private func frame(_ width: Int, _ height: Int) -> CMSampleBuffer {
     view.cornerRadius = 200
     #expect(view.layer?.cornerCurve == .circular)
 }
+
+@Test func hidInputRetriesTransientStartupErrorsAndFallsBackOnlyOnMissingDisplayService() {
+    #expect(HIDInput.startupAction(forError: "error: CoreDevice: PasswordProtected", displayRetries: 0) == .locked)
+    #expect(HIDInput.startupAction(forError: "error: no iPhone 00008150 on USB: NotFound", displayRetries: 0) == .waitingForUSB)
+    #expect(
+        HIDInput.startupAction(
+            forError: "error: screenshot: Socket(Custom { kind: BrokenPipe, error: \"remote server connection closed\" })",
+            displayRetries: 0
+        ) == .retryTransient
+    )
+    #expect(HIDInput.startupAction(forError: "error: no display service: screen size timed out", displayRetries: 10) == .retryTransient)
+    #expect(HIDInput.startupAction(forError: "error: no display service: ServiceNotFound", displayRetries: 0) == .retryDisplayService)
+    #expect(HIDInput.startupAction(forError: "error: no display service: ServiceNotFound", displayRetries: 10) == .fallback)
+}

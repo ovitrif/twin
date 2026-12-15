@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `watch` as a direct target for `twin shot` and `twin record`, saved baseline screenshots immediately on `twin session start`, auto-woke idle Wear OS displays before agent touch input, filtered out top-bar/watch clock ticks from screen-change watching, aligned trace timestamps to local time, and made session log tails auto-reconnect across brief USB or Wi-Fi drops.
 
 ### Fixed
+- Keep retrying iPhone Device Hub connections across transient USB approval, unlock, and socket drops instead of falling back permanently to legacy screen capture, and show when Twin is waiting for macOS USB approval.
 - Prevent duplicate mirror windows by closing any untracked live `Twin Mirror` window holding the same device before opening a new one, and let Android mirror panes follow a device across USB and Wi-Fi reconnects instead of stranding a pane.
 - Declare macOS Local Network usage and ADB Bonjour services in `Twin.app`'s `Info.plist` so wireless ADB stays permitted across app rebuilds.
 - Keep the capture bar open when moving the pointer across the transparent cutout beside a round watch pane in Side by side.

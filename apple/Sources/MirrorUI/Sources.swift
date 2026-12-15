@@ -302,6 +302,7 @@ final class DeviceHubSource: FrameSource {
         onStatus?("Connecting to the iPhone…")
         hid.onScreenSize = { [weak self] in self?.onScreenSize?($0) }
         hid.onLocked = { [weak self] in self?.onStatus?("Unlock the iPhone to see it") }
+        hid.onWaitingForUSB = { [weak self] in self?.onStatus?("Waiting for the iPhone (allow USB on Mac)…") }
         hid.onWillStart = { [weak self] in
             self?.assemblerLock.withLock { self?.assembler.reset() }
         }

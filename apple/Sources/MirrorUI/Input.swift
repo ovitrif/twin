@@ -62,6 +62,8 @@ final class HIDInput: InputSink {
     var onFailed: (() -> Void)?
     /// The phone refused the session until it is unlocked; it retries
     var onLocked: (() -> Void)?
+    /// The phone is not visible on USB yet (unplugged or waiting for macOS USB approval); it retries
+    var onWaitingForUSB: (() -> Void)?
     /// An active session dropped (phone unplugged or tunnel ended); fires once until ready again
     var onDisconnected: (() -> Void)?
     /// Runs right before a fresh `dmb-hid` process launches, so the video assembler can drop old parameter sets
@@ -144,18 +146,19 @@ final class HIDInput: InputSink {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                     guard let self, !self.stopping, self.process === ended else { return }
                     if !self.everReady && !intentionalRestart {
-                        // A locked phone refuses CoreDevice; wait for it rather
-                        // than give up on the Device Hub stream
-                        if self.lastError.contains("PasswordProtected") {
+                        switch Self.startupAction(forError: self.lastError, displayRetries: self.displayRetries) {
+                        case .locked:
                             self.onLocked?()
                             self.retry()
-                        } else if self.lastError.contains("no display service"), self.displayRetries < 10 {
-                            // A phone just plugged in lists its display service
-                            // a few seconds late; only one that never lists it
-                            // has no Device Hub
+                        case .waitingForUSB:
+                            self.onWaitingForUSB?()
+                            self.retry()
+                        case .retryDisplayService:
                             self.displayRetries += 1
                             self.retry()
-                        } else {
+                        case .retryTransient:
+                            self.retry()
+                        case .fallback:
                             self.onFailed?()
                         }
                         return
@@ -193,6 +196,41 @@ final class HIDInput: InputSink {
             while current.isRunning && Date() < deadline { usleep(20_000) }
             if current.isRunning { current.terminate() }
         }
+    }
+
+    enum StartupAction: Equatable {
+        case locked
+        case waitingForUSB
+        case retryDisplayService
+        case retryTransient
+        case fallback
+    }
+
+    /// Classifies a pre-`ready` `dmb-hid` exit so transient USB/tunnel/unlock
+    /// drops retry Device Hub instead of permanently falling back to QuickTime capture.
+    static func startupAction(forError error: String, displayRetries: Int) -> StartupAction {
+        if error.contains("PasswordProtected") {
+            return .locked
+        }
+        if error.contains("on USB:") || error.contains("usbmuxd:") {
+            return .waitingForUSB
+        }
+        let isTransientIO = error.contains("timed out")
+            || error.contains("Socket(")
+            || error.contains("BrokenPipe")
+            || error.contains("UnexpectedEof")
+            || error.contains("ConnectionReset")
+            || error.contains("ConnectionAborted")
+            || error.contains("remote server connection closed")
+        if isTransientIO {
+            return .retryTransient
+        }
+        if error.contains("no display service") || error.contains("ServiceNotFound") {
+            // A phone just plugged in lists its display service a few seconds
+            // late; only one that never lists it has no Device Hub (before iOS 27).
+            return displayRetries < 10 ? .retryDisplayService : .fallback
+        }
+        return .fallback
     }
 
     /// Starts again in 2 s, unless the window closed meanwhile
