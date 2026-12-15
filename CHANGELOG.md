@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-15
+
 ### Added
 - Wear OS watch support: pair a watch wirelessly by code or over USB, mirror its round display with mouse control, open it side by side with an Android phone, and configure dedicated Watch height and Watch title settings.
 - First-class agent support for AI-assisted QA: Twin now gives AI agents direct control over your mirrored devices (Android phone, Wear OS watch, and iPhone) with a cyan touch indicator on screen, a human-versus-agent action trace, isolated QA sessions with logs and settled screenshots, live UI trees (`twin ui`), and reactive waiting (`twin wait`, `twin events`) so agents don't need polling on a timer when pairing with you, controlled by the "Agents control devices" setting (on by default).
@@ -89,7 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show iPhones with their real status bar and live clicks, drags, scrolls, and typing through Xcode 27's Device Hub services (iOS 27+, Developer Mode).
 - Bundle `adb` so Android phones need no extra setup, list iPhone and emulator prerequisites in Settings, and provide `install.sh` for the `twin` CLI and `Twin.app`.
 
-[Unreleased]: https://github.com/ovitrif/twin/compare/v1.3.3...HEAD
+[Unreleased]: https://github.com/ovitrif/twin/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/ovitrif/twin/compare/v1.3.3...v1.4.0
 [1.3.3]: https://github.com/ovitrif/twin/compare/v1.3.2...v1.3.3
 [1.3.2]: https://github.com/ovitrif/twin/compare/v1.3.1...v1.3.2
 [1.3.1]: https://github.com/ovitrif/twin/compare/v1.3.0...v1.3.1
