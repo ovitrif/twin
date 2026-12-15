@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mirror window titles default to each connected device's own name when left empty, while preserving any custom title you set (including `Android`, `Watch`, or `iPhone`).
 - Renamed Settings layout fields to "Phone height", "Watch height", and "Gap between screens", and replaced middot setup status text with larger bare checkmarks (green when ready, muted gray when missing) and right-aligned detail text.
 - Added `watch` as a direct target for `twin shot` and `twin record`, saved baseline screenshots immediately on `twin session start`, auto-woke idle Wear OS displays before agent touch input, filtered out top-bar/watch clock ticks from screen-change watching, aligned trace timestamps to local time, and made session log tails auto-reconnect across brief USB or Wi-Fi drops.
-- Cleaned up iPhone session log tails by passing `--no-colors -K -q` to `idevicesyslog` by default, added repeatable `--process <name>` filtering (pipe-joined for app extensions) and `--raw-syslog` on `twin session start`, and emitted a 30-second diagnostic notice in `logs/iphone.log` when a process filter matches no lines.
+- Cleaner iPhone session logs by default, with an app/extension process filter, a raw syslog option, and a 30-second notice if a filter matches no lines.
 
 ### Fixed
 - Keep retrying iPhone Device Hub connections across transient USB approval, unlock, and socket drops instead of falling back permanently to legacy screen capture, and show when Twin is waiting for macOS USB approval.
