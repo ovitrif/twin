@@ -380,4 +380,28 @@ final class CaptureTests: XCTestCase {
         XCTAssertGreaterThan(grid[0], 200)
         XCTAssertLessThan(grid[255], 30)
     }
+
+    func testGlassScrimAdaptsToAppearanceAndReduceTransparency() {
+        let dark = glassScrimColor(isDark: true, reduceTransparency: false)
+        let darkReduced = glassScrimColor(isDark: true, reduceTransparency: true)
+        let light = glassScrimColor(isDark: false, reduceTransparency: false)
+
+        XCTAssertLessThan(dark.redComponent, 0.2)
+        XCTAssertGreaterThan(light.redComponent, 0.9)
+        XCTAssertGreaterThan(dark.alphaComponent, 0.65)
+        XCTAssertGreaterThan(darkReduced.alphaComponent, dark.alphaComponent)
+    }
+
+    func testMakeGlassLayersScrimBetweenBackdropAndContent() {
+        let made = makeGlass(cornerRadius: 14)
+        made.container.frame = NSRect(x: 0, y: 0, width: 296, height: 228)
+        made.container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(made.content.frame, made.container.bounds)
+        if #available(macOS 26.0, *) {
+            XCTAssertEqual(made.container.subviews.count, 3)
+            XCTAssertTrue(made.container.subviews[1] is GlassScrimView)
+            XCTAssertTrue(made.container.subviews[2] === made.content)
+            XCTAssertNil(made.container.subviews[1].hitTest(NSPoint(x: 10, y: 10)))
+        }
+    }
 }

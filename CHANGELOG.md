@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Add an adaptive tinted scrim behind Twin Mirror's Liquid Glass capture bar, popovers, and saved toast so text and controls stay readable over bright windows and colorful icons.
+
 ## [1.4.0] - 2026-12-15
 
 ### Added

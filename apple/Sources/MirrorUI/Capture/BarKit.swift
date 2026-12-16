@@ -27,13 +27,93 @@ final class TintOverlay: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+/// Adaptive tint scrim layered between macOS 26+ Liquid Glass and its controls
+/// so popovers, toasts and the capture bar stay legible over bright windows and
+/// colorful icons while keeping Liquid Glass's blur and specular rim.
+func glassScrimColor(isDark: Bool, reduceTransparency: Bool) -> NSColor {
+    let alpha: CGFloat = reduceTransparency ? 0.94 : 0.72
+    return isDark
+        ? NSColor(srgbRed: 0.11, green: 0.11, blue: 0.125, alpha: alpha)
+        : NSColor(srgbRed: 0.96, green: 0.96, blue: 0.975, alpha: alpha)
+}
+
+final class GlassScrimView: NSView {
+    private var observer: NSObjectProtocol?
+
+    init(cornerRadius: CGFloat) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = cornerRadius
+        layer?.cornerCurve = .continuous
+        observer = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.needsDisplay = true
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    deinit {
+        if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        layer?.backgroundColor = glassScrimColor(isDark: isDark, reduceTransparency: reduce).cgColor
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private final class GlassContainerView: NSView {
+    private let backdrop: NSView
+    private let scrim: GlassScrimView
+    private let content: NSView
+    private let scrimInset: CGFloat = 0.5
+
+    init(backdrop: NSView, scrim: GlassScrimView, content: NSView) {
+        self.backdrop = backdrop
+        self.scrim = scrim
+        self.content = content
+        super.init(frame: .zero)
+        wantsLayer = true
+        addSubview(backdrop)
+        addSubview(scrim)
+        addSubview(content)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        backdrop.frame = bounds
+        let inset = min(scrimInset, min(bounds.width, bounds.height) / 4)
+        scrim.frame = bounds.insetBy(dx: inset, dy: inset)
+        content.frame = bounds
+    }
+}
+
 func makeGlass(cornerRadius: CGFloat) -> (container: NSView, content: NSView) {
     if #available(macOS 26.0, *) {
         let glass = NSGlassEffectView()
         glass.cornerRadius = cornerRadius
+        glass.contentView = NSView()
+        let scrim = GlassScrimView(cornerRadius: max(0, cornerRadius - 0.5))
         let content = FlippedView()
-        glass.contentView = content
-        return (glass, content)
+        content.autoresizingMask = [.width, .height]
+        let container = GlassContainerView(backdrop: glass, scrim: scrim, content: content)
+        return (container, content)
     }
     let material = NSVisualEffectView()
     material.material = .hudWindow
