@@ -51,9 +51,10 @@ if ! echo "${PT_SHA256}  ${pt_zip}" | shasum -a 256 -c - >/dev/null 2>&1; then
     rm -f "$pt_part"; echo "platform-tools checksum mismatch" >&2; exit 1; }
   mv -f "$pt_part" "$pt_zip"
 fi
-mkdir -p "${APP}/Contents/Helpers"
-unzip -q -o "$pt_zip" platform-tools/adb platform-tools/NOTICE.txt platform-tools/source.properties \
-  -d "${APP}/Contents/Helpers"
+mkdir -p "${APP}/Contents/Helpers" "${APP}/Contents/Resources/platform-tools"
+unzip -q -o "$pt_zip" platform-tools/adb -d "${APP}/Contents/Helpers"
+unzip -q -o "$pt_zip" platform-tools/NOTICE.txt platform-tools/source.properties \
+  -d "${APP}/Contents/Resources"
 
 cat > "${APP}/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -81,6 +82,9 @@ cat > "${APP}/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --sign - "$APP" 2>/dev/null || true
+SIGN_ID="${TWIN_SIGN_IDENTITY:--}"
+codesign --force --sign "$SIGN_ID" "${APP}/Contents/Helpers/platform-tools/adb"
+codesign --force --sign "$SIGN_ID" "$APP"
+codesign --verify --deep --strict "$APP"
 
 echo "Bundled ${APP} (v${VERSION})"

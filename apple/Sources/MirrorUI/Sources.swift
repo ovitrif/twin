@@ -22,6 +22,8 @@ final class CaptureSource: NSObject, FrameSource, AVCaptureVideoDataOutputSample
     /// The session changes, starts and stops only on this queue
     private let queue = DispatchQueue(label: "dmb.capture", qos: .userInteractive)
     private var observers: [NSObjectProtocol] = []
+    private var cameraGuide: PermissionGuidePanel?
+    private var showedCameraGuide = false
 
     /// `name` is the phone's name as `devicectl` reports it; nil takes the first iPhone.
     init(name: String?) { self.name = name }
@@ -45,6 +47,21 @@ final class CaptureSource: NSObject, FrameSource, AVCaptureVideoDataOutputSample
             return
         default:
             onStatus?("Camera access is off for Twin.\nTurn it on in System Settings › Privacy & Security › Camera.")
+            if !showedCameraGuide {
+                showedCameraGuide = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    let guide = PermissionGuidePanel(permission: .camera)
+                    guide.onDismiss = { [weak self] in
+                        self?.cameraGuide = nil
+                        if AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
+                            self?.start()
+                        }
+                    }
+                    self.cameraGuide = guide
+                    guide.show(openSystemSettings: true)
+                }
+            }
             return
         }
         Self.allowScreenCaptureDevices()

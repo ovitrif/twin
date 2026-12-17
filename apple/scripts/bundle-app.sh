@@ -51,10 +51,12 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSCameraUsageDescription</key><string>Twin reads your iPhone's screen over USB, the way QuickTime does.</string>
   <key>NSMicrophoneUsageDescription</key><string>Twin reads your iPhone's screen and sound over USB, the way QuickTime does.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Twin Mirror saves and lists your phone screenshots and recordings in your Downloads folder.</string>
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$app/Contents/MacOS/dmb-hid" >/dev/null 2>&1
-codesign --force --sign - "$app/Contents/MacOS/dmb" >/dev/null 2>&1
-codesign --force --sign - "$app" >/dev/null 2>&1
+SIGN_ID="${TWIN_SIGN_IDENTITY:--}"
+codesign --force --sign "$SIGN_ID" "$app/Contents/MacOS/dmb-hid" >/dev/null 2>&1
+codesign --force --sign "$SIGN_ID" "$app/Contents/MacOS/dmb" >/dev/null 2>&1
+codesign --force --sign "$SIGN_ID" "$app" >/dev/null 2>&1
 echo "$app"

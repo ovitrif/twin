@@ -57,7 +57,7 @@ func twinBinary() -> String? {
 
 /// Starts Twin through LaunchServices when it is an app bundle, so macOS asks
 /// camera access for Twin itself rather than for whoever ran dmb.
-func launch(_ binary: String, _ arguments: [String]) throws -> pid_t {
+func launch(_ binary: String, _ arguments: [String], activates: Bool = true) throws -> pid_t {
     let app = URL(fileURLWithPath: binary).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     guard app.pathExtension == "app" else {
         let process = Process()
@@ -69,7 +69,7 @@ func launch(_ binary: String, _ arguments: [String]) throws -> pid_t {
     let config = NSWorkspace.OpenConfiguration()
     config.arguments = arguments
     config.createsNewApplicationInstance = true
-    config.activates = true
+    config.activates = activates
     let done = DispatchSemaphore(value: 0)
     var result: Result<pid_t, Error> = .failure(DMBError("LaunchServices did not answer"))
     NSWorkspace.shared.openApplication(at: app, configuration: config) { running, error in
@@ -323,6 +323,22 @@ func pane(_ args: [String]) {
     PaneRequest(pane: phone, visible: args[1] == "show").post(udid: args[index + 1])
 }
 
+func permissionGuide(_ args: [String]) {
+    guard let kind = args.first, ["downloads", "local-network", "camera"].contains(kind) else {
+        fail("usage: dmb permission downloads|local-network|camera [--open-settings-only]")
+    }
+    guard let binary = twinBinary() else { fail("Twin Mirror not found; reinstall Twin") }
+    var launchArgs = ["--permission-guide", kind]
+    if args.contains("--open-settings-only") {
+        launchArgs.append("--open-settings-only")
+    }
+    do {
+        _ = try launch(binary, launchArgs, activates: false)
+    } catch {
+        fail("cannot start permission guide: \(error.localizedDescription)")
+    }
+}
+
 var args = Array(CommandLine.arguments.dropFirst())
 switch args.first {
 case "status", "list": status(json: args.contains("--json"))
@@ -331,6 +347,7 @@ case "android-probe": androidProbe(Array(args.dropFirst()))
 case "devices": devices(Array(args.dropFirst()))
 case "android": android(Array(args.dropFirst()))
 case "pane": pane(Array(args.dropFirst()))
+case "permission": permissionGuide(Array(args.dropFirst()))
 case "ui": uiTree(Array(args.dropFirst()))
 case "iphone-probe": iphoneProbe(Array(args.dropFirst()))
 case "--version", "-V": print("dmb 1.4.0")

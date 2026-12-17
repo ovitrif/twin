@@ -235,6 +235,42 @@ impl Dmb {
             .spawn()
             .context("starting dmb")
     }
+
+    /// Launches Twin Mirror's docked System Settings permission companion
+    /// (`downloads`, `local-network`, or `camera`).
+    pub fn open_permission_guide(&self, kind: &str, open_settings_only: bool) -> Result<()> {
+        let mut args = vec!["permission".to_string(), kind.to_string()];
+        if open_settings_only {
+            args.push("--open-settings-only".to_string());
+        }
+        let mut command = self.run_command(&args, None);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .context("starting dmb permission guide")?;
+        Ok(())
+    }
+}
+
+/// Reads `~/.local/state/twin/permissions.json` written by `Twin Mirror` so
+/// `twin-app` can reflect Downloads folder access without triggering a TCC
+/// prompt under `Twin.app`.
+pub fn read_downloads_permission_state() -> Option<bool> {
+    let home = std::env::var_os("HOME")?;
+    let path = PathBuf::from(home).join(".local/state/twin/permissions.json");
+    let text = std::fs::read_to_string(path).ok()?;
+    parse_downloads_permission_json(&text)
+}
+
+fn parse_downloads_permission_json(text: &str) -> Option<bool> {
+    #[derive(Deserialize)]
+    struct State {
+        #[serde(rename = "downloadsGranted")]
+        downloads_granted: Option<bool>,
+    }
+    serde_json::from_str::<State>(text).ok()?.downloads_granted
 }
 
 /// The side by side window, as Twin's Settings set it.
@@ -304,6 +340,20 @@ mod tests {
             dmb_override(Some("/tmp/dmb".into())),
             Some(PathBuf::from("/tmp/dmb"))
         );
+    }
+
+    #[test]
+    fn parses_downloads_permission_state_json() {
+        assert_eq!(
+            parse_downloads_permission_json(r#"{"downloadsGranted": true}"#),
+            Some(true)
+        );
+        assert_eq!(
+            parse_downloads_permission_json(r#"{"downloadsGranted": false}"#),
+            Some(false)
+        );
+        assert_eq!(parse_downloads_permission_json(r#"{}"#), None);
+        assert_eq!(parse_downloads_permission_json("not json"), None);
     }
 
     #[test]

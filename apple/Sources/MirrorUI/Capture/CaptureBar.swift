@@ -35,6 +35,7 @@ final class CaptureBar: NSObject {
     private let capturesPopover = CapturesPopover()
     private let settingsPopover = CaptureSettingsPopover()
     private let ring = CaptureRing()
+    private var permissionGuide: PermissionGuidePanel?
 
     // Idle
     private var targetButtons: [CaptureTarget: BarButton] = [:]
@@ -94,6 +95,7 @@ final class CaptureBar: NSObject {
         capturer.onError = { [weak self] in self?.toast.showError($0, near: self) }
         toast.onClose = { [weak self] in self?.placeToast() }
         capturesPopover.onOpenFolder = { [weak self] in self?.showFolder() }
+        capturesPopover.onAllowFolderAccess = { [weak self] in self?.showDownloadsPermissionGuide() }
         capturesPopover.onTrim = { [weak self] url in self?.toast.openTrim(url: url) }
         capturesPopover.onClose = { [weak self] in self?.captures.selected = false }
         settingsPopover.onOpenFolder = { [weak self] in self?.showFolder() }
@@ -661,8 +663,20 @@ final class CaptureBar: NSObject {
         if !shown { show() }
         capturer.markSeen()
         captures.selected = true
-        capturesPopover.show(recent: capturer.recent(), folder: capturer.settings.folder,
+        let status = capturer.recentStatus()
+        capturesPopover.show(recent: status.urls, folder: capturer.settings.folder,
+                             permissionDenied: status.permissionDenied,
                              near: captures, in: panel, parent: window)
+    }
+
+    private func showDownloadsPermissionGuide() {
+        if PermissionStateStore.probeDownloadsAccess() {
+            return
+        }
+        let guide = PermissionGuidePanel(permission: .downloads)
+        guide.onDismiss = { [weak self] in self?.permissionGuide = nil }
+        permissionGuide = guide
+        guide.show(openSystemSettings: true)
     }
 
     @objc private func showFolder() {

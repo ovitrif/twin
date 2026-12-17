@@ -2112,11 +2112,22 @@ fn adb_health_issue_copy(health: &backend::AdbHealth) -> (&'static str, &'static
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AdbNoticeAction {
+    None,
+    RestartAdb,
+    OpenLocalNetwork,
+}
+
 /// Compact warning card shown on Devices when ADB health has a known issue.
-/// Returns whether the Restart ADB button was clicked.
-fn adb_health_notice_card(ui: &mut Ui, health: &backend::AdbHealth, restarting: bool) -> bool {
+fn adb_health_notice_card(
+    ui: &mut Ui,
+    health: &backend::AdbHealth,
+    restarting: bool,
+) -> AdbNoticeAction {
     let (title, subtitle) = adb_health_issue_copy(health);
-    let mut clicked = false;
+    let mut action = AdbNoticeAction::None;
+    let show_settings_btn = cfg!(target_os = "macos") && health.local_network_blocked;
     kit::card(ui, |ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
         let painter = ui.painter().clone();
@@ -2128,15 +2139,27 @@ fn adb_health_notice_card(ui: &mut Ui, health: &backend::AdbHealth, restarting: 
             theme::icon_font(18.0),
             theme::red(),
         );
-        let button = Rect::from_min_size(
+        let restart_button = Rect::from_min_size(
             egui::pos2(
                 rect.right() - kit::ROW_RIGHT - kit::BUTTON,
                 rect.center().y - kit::BUTTON / 2.0,
             ),
             vec2(kit::BUTTON, kit::BUTTON),
         );
+        let settings_button = if show_settings_btn {
+            Some(Rect::from_min_size(
+                egui::pos2(
+                    restart_button.left() - kit::BUTTON - 2.0,
+                    restart_button.top(),
+                ),
+                vec2(kit::BUTTON, kit::BUTTON),
+            ))
+        } else {
+            None
+        };
+        let buttons_left = settings_button.map_or(restart_button.left(), |b| b.left());
         let text_left = rect.left() + kit::ROW_LEFT + 28.0;
-        let text_width = button.left() - 10.0 - text_left;
+        let text_width = buttons_left - 10.0 - text_left;
         paint_fitted(
             &painter,
             egui::pos2(text_left, rect.center().y - 9.0),
@@ -2155,9 +2178,27 @@ fn adb_health_notice_card(ui: &mut Ui, health: &backend::AdbHealth, restarting: 
             theme::heading(),
             text_width,
         );
-        clicked = ui
+        if let Some(settings_rect) = settings_button {
+            let clicked = ui
+                .push_id("adb-health-local-network", |ui| {
+                    put(ui, settings_rect, |ui| {
+                        kit::square_button(
+                            ui,
+                            kit::Glyph::Show,
+                            kit::ButtonLook::Normal,
+                            "Allow Local Network in System Settings",
+                        )
+                        .clicked()
+                    })
+                })
+                .inner;
+            if clicked {
+                action = AdbNoticeAction::OpenLocalNetwork;
+            }
+        }
+        let restart_clicked = ui
             .push_id("adb-health-restart", |ui| {
-                put(ui, button, |ui| {
+                put(ui, restart_button, |ui| {
                     kit::square_button(
                         ui,
                         kit::Glyph::Refresh,
@@ -2176,8 +2217,11 @@ fn adb_health_notice_card(ui: &mut Ui, health: &backend::AdbHealth, restarting: 
                 })
             })
             .inner;
+        if restart_clicked {
+            action = AdbNoticeAction::RestartAdb;
+        }
     });
-    clicked
+    action
 }
 
 /// Clickable two-line option row inside a Connect card.
@@ -2227,12 +2271,37 @@ fn connect_option_row(ui: &mut Ui, id: &str, title: &str, subtitle: &str, divide
         .clicked()
 }
 
-/// A status + square action button row inside the Connection health card.
+/// A status + square action button row inside the Connection health or Permissions card.
 #[allow(clippy::too_many_arguments)]
 fn health_status_row(
     ui: &mut Ui,
     id: &str,
     ok: bool,
+    label: &str,
+    status: &str,
+    divider: bool,
+    glyph: kit::Glyph,
+    look: kit::ButtonLook,
+    tooltip: &str,
+) -> bool {
+    permission_status_row(
+        ui,
+        id,
+        Some(ok),
+        label,
+        status,
+        divider,
+        glyph,
+        look,
+        tooltip,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn permission_status_row(
+    ui: &mut Ui,
+    id: &str,
+    state: Option<bool>,
     label: &str,
     status: &str,
     divider: bool,
@@ -2246,8 +2315,11 @@ fn health_status_row(
     let (rect, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), kit::SETTING_ROW), Sense::hover());
     let painter = ui.painter().clone();
-    let check_color = if ok { theme::green() } else { theme::red() };
-    let icon_glyph = if ok { ph::CHECK } else { ph::WARNING };
+    let (icon_glyph, check_color, status_color) = match state {
+        Some(true) => (ph::CHECK, theme::green(), theme::heading()),
+        Some(false) => (ph::WARNING, theme::red(), theme::red()),
+        None => (ph::CHECK, theme::icon_muted(), theme::heading()),
+    };
     painter.text(
         egui::pos2(rect.left() + kit::ROW_LEFT + 8.0, rect.center().y),
         egui::Align2::CENTER_CENTER,
@@ -2263,7 +2335,6 @@ fn health_status_row(
         vec2(kit::BUTTON, kit::BUTTON),
     );
     let status_right = button.left() - 8.0;
-    let status_color = if ok { theme::heading() } else { theme::red() };
     let status_font = kit::regular_font(12.5);
     let status_w = painter
         .layout_no_wrap(status.to_owned(), status_font.clone(), status_color)
@@ -2295,15 +2366,38 @@ fn health_status_row(
     .inner
 }
 
-fn open_local_network_settings() {
+fn open_permission_guide(kind: &'static str, open_settings_only: bool) {
     #[cfg(target_os = "macos")]
     {
-        std::thread::spawn(|| {
-            let _ = std::process::Command::new("open")
-                .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")
-                .status();
+        std::thread::spawn(move || {
+            let launched = twin_core::dmb::Dmb::resolve()
+                .ok()
+                .and_then(|dmb| dmb.open_permission_guide(kind, open_settings_only).ok())
+                .is_some();
+            if !launched {
+                let url = match kind {
+                    "downloads" => {
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
+                    }
+                    "camera" => {
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"
+                    }
+                    _ => {
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork"
+                    }
+                };
+                let _ = std::process::Command::new("open").arg(url).status();
+            }
         });
     }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (kind, open_settings_only);
+    }
+}
+
+fn open_local_network_settings() {
+    open_permission_guide("local-network", false);
 }
 
 fn iphone_phone_row(
@@ -3989,8 +4083,14 @@ impl App {
 
             if snapshot.adb_health.has_issue() {
                 ui.add_space(12.0);
-                if adb_health_notice_card(ui, &snapshot.adb_health, restarting_adb) {
-                    backend::restart_adb(shared.clone(), ctx.clone());
+                match adb_health_notice_card(ui, &snapshot.adb_health, restarting_adb) {
+                    AdbNoticeAction::RestartAdb => {
+                        backend::restart_adb(shared.clone(), ctx.clone());
+                    }
+                    AdbNoticeAction::OpenLocalNetwork => {
+                        open_local_network_settings();
+                    }
+                    AdbNoticeAction::None => {}
                 }
             }
 
@@ -4394,6 +4494,49 @@ impl App {
                         kit::toggle(ui, &mut self.settings.agent_input, "Agents control devices");
                 });
             });
+
+            #[cfg(target_os = "macos")]
+            {
+                ui.add_space(16.0);
+                kit::heading(ui, "Permissions", theme::heading());
+                kit::card(ui, |ui| {
+                    let downloads = snapshot.as_ref().and_then(|s| s.downloads_granted);
+                    let downloads_status = match downloads {
+                        Some(true) => "Allowed",
+                        Some(false) => "Off",
+                        None => "Not checked",
+                    };
+                    if permission_status_row(
+                        ui,
+                        "settings-downloads",
+                        downloads,
+                        "Downloads folder",
+                        downloads_status,
+                        false,
+                        kit::Glyph::Show,
+                        kit::ButtonLook::Normal,
+                        "Allow Downloads folder access for captures",
+                    ) {
+                        open_permission_guide("downloads", false);
+                    }
+                    let net_blocked = snapshot
+                        .as_ref()
+                        .is_some_and(|s| s.adb_health.local_network_blocked);
+                    if permission_status_row(
+                        ui,
+                        "settings-local-network",
+                        Some(!net_blocked),
+                        "Local network",
+                        if net_blocked { "Blocked" } else { "Allowed" },
+                        true,
+                        kit::Glyph::Show,
+                        kit::ButtonLook::Normal,
+                        "Open Local Network settings",
+                    ) {
+                        open_local_network_settings();
+                    }
+                });
+            }
 
             ui.add_space(16.0);
             kit::heading(ui, "Setup", theme::heading());
@@ -6005,6 +6148,7 @@ mod tests {
             devices,
             nearby_wireless: vec![],
             adb_health: backend::AdbHealth::default(),
+            downloads_granted: None,
             avds: vec![],
             iphones,
             simulators: vec![],

@@ -7,8 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Add a docked macOS System Settings permission companion card (Local Network, Downloads folder, and Camera) that anchors beneath System Settings and auto-dismisses once granted, plus a Permissions section in Settings to grant Downloads folder and Local Network access upfront.
+
 ### Fixed
 - Add an adaptive tinted scrim behind Twin Mirror's Liquid Glass capture bar, popovers, and saved toast so text and controls stay readable over bright windows and colorful icons.
+- Move bundled `platform-tools` text files out of `Contents/Helpers/` so `Twin.app` code signing succeeds cleanly and passes strict bundle verification, and declare `NSDownloadsFolderUsageDescription` on `Twin Mirror.app`.
 
 ## [1.4.0] - 2026-12-15
 

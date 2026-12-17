@@ -97,6 +97,8 @@ pub struct Snapshot {
     /// Paired Android phones and Wear OS watches advertising wireless debugging via Bonjour
     pub nearby_wireless: Vec<DiscoveredConnectDevice>,
     pub adb_health: AdbHealth,
+    /// Cached `Twin Mirror` Downloads folder access (`None` if never checked yet)
+    pub downloads_granted: Option<bool>,
     pub avds: Vec<AvdInfo>,
     /// iPhones on USB, when dmb is installed.
     pub iphones: Vec<Iphone>,
@@ -758,6 +760,7 @@ fn collect_snapshot(lookup_apple: bool) -> (Snapshot, Option<AppleLookups>, usiz
             devices,
             nearby_wireless: Vec::new(),
             adb_health: AdbHealth::default(),
+            downloads_granted: twin_core::dmb::read_downloads_permission_state(),
             avds,
             iphones: Vec::new(),
             simulators: Vec::new(),
@@ -2762,6 +2765,7 @@ mod tests {
                     devices: vec![],
                     nearby_wireless: vec![],
                     adb_health: AdbHealth::default(),
+                    downloads_granted: None,
                     avds: vec![AvdInfo {
                         name: "Pixel_9a".to_string(),
                         device,
@@ -2903,6 +2907,7 @@ mod tests {
             devices,
             nearby_wireless: vec![],
             adb_health: AdbHealth::default(),
+            downloads_granted: None,
             avds,
             iphones: vec![],
             simulators: vec![],

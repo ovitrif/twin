@@ -11,6 +11,17 @@ signal(SIGPIPE, SIG_IGN)
 
 let args = Array(CommandLine.arguments.dropFirst())
 let app = NSApplication.shared
+if let idx = args.firstIndex(of: "--permission-guide"), idx + 1 < args.count,
+   let permission = TwinPermission(rawValue: args[idx + 1]) {
+    app.setActivationPolicy(.accessory)
+    let delegate = PermissionGuideDelegate(
+        permission: permission,
+        forceSettings: args.contains("--open-settings-only")
+    )
+    app.delegate = delegate
+    app.run()
+    exit(0)
+}
 let pair = PairOptions(args)
 let single = Options(args)
 if pair.isEmpty && single.isEmpty {

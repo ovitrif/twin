@@ -137,9 +137,18 @@ final class Capturer {
         guard panes.count == chosen.count, let image = renderer.compose(panes, style: style(for: panes.count, recording: false)),
               let png = renderer.png(image) else { throw CaptureError.noFrames }
         let folder = settings.dayFolder()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = CaptureNames.file(in: folder, target: target, ext: "png")
-        try png.write(to: url, options: .atomic)
+        let url: URL
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            url = CaptureNames.file(in: folder, target: target, ext: "png")
+            try png.write(to: url, options: .atomic)
+            Self.recordDownloadsIfApplicable(folder, granted: true)
+        } catch {
+            if PermissionStateStore.isPermissionDenied(error) {
+                Self.recordDownloadsIfApplicable(folder, granted: false)
+            }
+            throw error
+        }
         saved(SavedCapture(url: url, kind: .screenshot, target: target, thumbnail: thumbnail(image)))
         return url
     }
@@ -176,9 +185,19 @@ final class Capturer {
         }
         let size = videoSize(for: first.extent.size)
         let folder = settings.dayFolder()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = CaptureNames.file(in: folder, target: target, ext: "mp4")
-        let recorder = try CaptureRecorder(url: url, size: size, fps: settings.fps)
+        let url: URL
+        let recorder: CaptureRecorder
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            url = CaptureNames.file(in: folder, target: target, ext: "mp4")
+            recorder = try CaptureRecorder(url: url, size: size, fps: settings.fps)
+            Self.recordDownloadsIfApplicable(folder, granted: true)
+        } catch {
+            if PermissionStateStore.isPermissionDenied(error) {
+                Self.recordDownloadsIfApplicable(folder, granted: false)
+            }
+            throw error
+        }
         let recording = Recording(recorder: recorder, target: target, sides: chosen.map(\.side))
         self.recording = recording
         let sourcesBySide = Dictionary(chosen.map { ($0.side, $0) }, uniquingKeysWith: { a, _ in a })
@@ -280,9 +299,38 @@ final class Capturer {
         Self.captures(in: settings.folder, limit: limit)
     }
 
+    func recentStatus(limit: Int = 8) -> (urls: [URL], permissionDenied: Bool) {
+        let result = Self.capturesStatus(in: settings.folder, limit: limit)
+        if result.permissionDenied {
+            Self.recordDownloadsIfApplicable(settings.folder, granted: false)
+        } else if FileManager.default.fileExists(atPath: settings.folder.path) {
+            Self.recordDownloadsIfApplicable(settings.folder, granted: true)
+        }
+        return result
+    }
+
+    private static func recordDownloadsIfApplicable(_ folder: URL, granted: Bool) {
+        let downloads = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Downloads", isDirectory: true).standardizedFileURL.path
+        let target = folder.standardizedFileURL.path
+        if target == downloads || target.hasPrefix(downloads + "/") {
+            PermissionStateStore.recordDownloadsAccess(granted: granted)
+        }
+    }
+
     static func captures(in folder: URL, limit: Int) -> [URL] {
+        capturesStatus(in: folder, limit: limit).urls
+    }
+
+    static func capturesStatus(in folder: URL, limit: Int) -> (urls: [URL], permissionDenied: Bool) {
         let fm = FileManager.default
-        let days = ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
+        let entries: [URL]
+        do {
+            entries = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey])
+        } catch {
+            return ([], PermissionStateStore.isPermissionDenied(error))
+        }
+        let days = entries
             .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
         var files: [(URL, Date)] = []
@@ -294,7 +342,7 @@ final class Capturer {
             }
             if files.count >= limit * 3 { break }
         }
-        return files.sorted { $0.1 > $1.1 }.prefix(limit).map(\.0)
+        return (files.sorted { $0.1 > $1.1 }.prefix(limit).map(\.0), false)
     }
 
     func markSeen() {

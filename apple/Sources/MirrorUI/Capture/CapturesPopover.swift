@@ -7,6 +7,7 @@ final class CapturesPopover {
     let panel: NSPanel
     var isShown = false
     var onOpenFolder: (() -> Void)?
+    var onAllowFolderAccess: (() -> Void)?
     var onTrim: ((URL) -> Void)?
     var onClose: (() -> Void)?
 
@@ -15,6 +16,7 @@ final class CapturesPopover {
     private let scroll = NSScrollView()
     private let listView = FlippedView()
     private let emptyLabel = NSTextField(labelWithString: "No captures yet")
+    private let allowButton = RowActionButton(symbol: "lock.open", title: "Allow Downloads access")
     private let footerSep = NSView()
     private let footerButton = CapturesFooterButton()
 
@@ -93,6 +95,13 @@ final class CapturesPopover {
         emptyLabel.isHidden = true
         content.addSubview(emptyLabel)
 
+        allowButton.isHidden = true
+        allowButton.onClick = { [weak self] in
+            self?.dismiss()
+            self?.onAllowFolderAccess?()
+        }
+        content.addSubview(allowButton)
+
         footerSep.wantsLayer = true
         footerSep.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor
         content.addSubview(footerSep)
@@ -104,7 +113,7 @@ final class CapturesPopover {
         content.addSubview(footerButton)
     }
 
-    func show(recent urls: [URL], folder: URL, near button: NSView, in barPanel: NSPanel, parent: NSWindow) {
+    func show(recent urls: [URL], folder: URL, permissionDenied: Bool = false, near button: NSView, in barPanel: NSPanel, parent: NSWindow) {
         anchor = button
         parentWindow = parent
         isShown = true
@@ -118,13 +127,24 @@ final class CapturesPopover {
         let innerW = Self.width - listPad * 2
         let visibleCount = min(urls.count, Self.maxVisibleRows)
         let bodyHeight: CGFloat
-        if urls.isEmpty {
+        if permissionDenied {
+            emptyLabel.stringValue = "Downloads folder access is off for Twin Mirror"
             emptyLabel.isHidden = false
+            allowButton.isHidden = false
+            scroll.isHidden = true
+            bodyHeight = 88
+            emptyLabel.frame = NSRect(x: 16, y: Self.headerHeight + 16, width: Self.width - 32, height: 18)
+            allowButton.frame.origin = NSPoint(x: ((Self.width - allowButton.frame.width) / 2).rounded(), y: Self.headerHeight + 44)
+        } else if urls.isEmpty {
+            emptyLabel.stringValue = "No captures yet"
+            emptyLabel.isHidden = false
+            allowButton.isHidden = true
             scroll.isHidden = true
             bodyHeight = 64
             emptyLabel.frame = NSRect(x: 16, y: Self.headerHeight + 22, width: Self.width - 32, height: 20)
         } else {
             emptyLabel.isHidden = true
+            allowButton.isHidden = true
             scroll.isHidden = false
             var y: CGFloat = listPad
             for url in urls {

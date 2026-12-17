@@ -404,4 +404,38 @@ final class CaptureTests: XCTestCase {
             XCTAssertNil(made.container.subviews[1].hitTest(NSPoint(x: 10, y: 10)))
         }
     }
+
+    func testPermissionGuideLayoutDocksBelowSettingsAndFlipsWhenNearBottom() {
+        let visible = NSRect(x: 0, y: 0, width: 1512, height: 944)
+        // Standard placement: System Settings near middle-top of screen
+        let settings = NSRect(x: 300, y: 260, width: 715, height: 560)
+        let below = PermissionGuideLayout.panelFrame(settingsFrame: settings, visibleFrame: visible)
+        XCTAssertEqual(below.maxY, settings.minY - PermissionGuideLayout.gap, accuracy: 0.5)
+        XCTAssertEqual(below.maxX, settings.maxX - 14, accuracy: 0.5)
+        XCTAssertTrue(visible.contains(below))
+
+        // Near bottom: flips cleanly above System Settings
+        let lowSettings = NSRect(x: 300, y: 40, width: 715, height: 560)
+        let above = PermissionGuideLayout.panelFrame(settingsFrame: lowSettings, visibleFrame: visible)
+        XCTAssertEqual(above.minY, lowSettings.maxY + PermissionGuideLayout.gap, accuracy: 0.5)
+        XCTAssertTrue(visible.contains(above))
+
+        // CoreGraphics (top-left) -> AppKit (bottom-left) conversion
+        let converted = PermissionGuideLayout.appKitRect(
+            fromCGRect: CGRect(x: 200, y: 100, width: 715, height: 560),
+            primaryScreenHeight: 982
+        )
+        XCTAssertEqual(converted.origin.x, 200)
+        XCTAssertEqual(converted.origin.y, 982 - 660)
+        XCTAssertEqual(converted.size, NSSize(width: 715, height: 560))
+    }
+
+    func testPermissionDeniedDetectionRecognizesPosixAndCocoaErrors() {
+        let eperm = NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))
+        let cocoa = NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoPermissionError)
+        let notFound = NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoSuchFileError)
+        XCTAssertTrue(PermissionStateStore.isPermissionDenied(eperm))
+        XCTAssertTrue(PermissionStateStore.isPermissionDenied(cocoa))
+        XCTAssertFalse(PermissionStateStore.isPermissionDenied(notFound))
+    }
 }
