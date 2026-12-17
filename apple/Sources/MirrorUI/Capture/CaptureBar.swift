@@ -96,6 +96,7 @@ final class CaptureBar: NSObject {
         toast.onClose = { [weak self] in self?.placeToast() }
         capturesPopover.onOpenFolder = { [weak self] in self?.showFolder() }
         capturesPopover.onAllowFolderAccess = { [weak self] in self?.showDownloadsPermissionGuide() }
+        capturesPopover.onArchive = { [weak self] url in self?.capturer.archiveCapture(url) }
         capturesPopover.onTrim = { [weak self] url in self?.toast.openTrim(url: url) }
         capturesPopover.onClose = { [weak self] in self?.captures.selected = false }
         settingsPopover.onOpenFolder = { [weak self] in self?.showFolder() }
@@ -614,6 +615,7 @@ final class CaptureBar: NSObject {
         func seconds(_ i: Int) -> CMTime? { i < words.count ? Double(words[i]).map { CMTime(seconds: $0, preferredTimescale: 600) } : nil }
         switch words.first ?? "" {
         case "captures": DispatchQueue.main.async { self.showCaptures() }
+        case "captures-earlier": DispatchQueue.main.async { self.showCaptures(showEarlier: true) }
         case "settings": DispatchQueue.main.async { self.showSettings() }
         case "close":
             capturesPopover.dismiss()
@@ -653,9 +655,13 @@ final class CaptureBar: NSObject {
 
     // MARK: Popovers
 
-    func showCaptures() {
+    func showCaptures(showEarlier: Bool = false) {
         if capturesPopover.isShown {
-            capturesPopover.dismiss()
+            if showEarlier {
+                capturesPopover.setShowingEarlier(true)
+            } else {
+                capturesPopover.dismiss()
+            }
             return
         }
         settingsPopover.dismiss()
@@ -663,9 +669,10 @@ final class CaptureBar: NSObject {
         if !shown { show() }
         capturer.markSeen()
         captures.selected = true
-        let status = capturer.recentStatus()
-        capturesPopover.show(recent: status.urls, folder: capturer.settings.folder,
+        let status = capturer.recentGrouped()
+        capturesPopover.show(sections: status.sections, folder: capturer.settings.folder,
                              permissionDenied: status.permissionDenied,
+                             showEarlierInitially: showEarlier,
                              near: captures, in: panel, parent: window)
     }
 

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Add a docked macOS System Settings permission companion card (Local Network, Downloads folder, and Camera) that anchors beneath System Settings and auto-dismisses once granted, plus a Permissions section in Settings to grant Downloads folder and Local Network access upfront.
+- Add per-capture Archive (hide from Recent captures without deleting files), compact icon-only row actions, and Today-first grouping with a "Show earlier" toggle and relative day headings (`Today`, `Yesterday`, `N days ago`, `Last week`).
 
 ### Fixed
 - Add an adaptive tinted scrim behind Twin Mirror's Liquid Glass capture bar, popovers, and saved toast so text and controls stay readable over bright windows and colorful icons.

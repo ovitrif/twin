@@ -438,4 +438,59 @@ final class CaptureTests: XCTestCase {
         XCTAssertTrue(PermissionStateStore.isPermissionDenied(cocoa))
         XCTAssertFalse(PermissionStateStore.isPermissionDenied(notFound))
     }
+
+    func testGroupedCapturesBucketsByRelativeDayAndExcludesArchived() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("grouped-captures-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 15))!
+
+        let days: [(String, [String])] = [
+            ("2026-12-17", ["15.05.00 both.png", "14.10.00 android.mp4"]),
+            ("2026-12-16", ["18.00.00 iphone.mp4"]),
+            ("2026-12-14", ["11.20.00 both.png"]),
+            ("2026-12-09", ["09.00.00 android.png"]),
+        ]
+        var archivedFile: URL!
+        for (day, files) in days {
+            let dir = root.appendingPathComponent(day, isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            for (idx, name) in files.enumerated() {
+                let url = dir.appendingPathComponent(name)
+                try Data([1]).write(to: url)
+                try FileManager.default.setAttributes(
+                    [.modificationDate: now.addingTimeInterval(Double(-idx * 60))],
+                    ofItemAtPath: url.path
+                )
+                if name == "14.10.00 android.mp4" { archivedFile = url }
+            }
+        }
+
+        let suite = "capture-archive-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CaptureArchiveStore(defaults: defaults)
+        store.archive(archivedFile)
+        XCTAssertTrue(store.contains(archivedFile))
+
+        // Persists across reload
+        let reloaded = CaptureArchiveStore(defaults: defaults)
+        XCTAssertTrue(reloaded.contains(archivedFile))
+
+        let result = Capturer.groupedCaptures(
+            in: root,
+            ignored: reloaded.archivedPaths,
+            limit: 20,
+            now: now,
+            calendar: cal
+        )
+        XCTAssertFalse(result.permissionDenied)
+        XCTAssertEqual(result.sections.map(\.title), ["Today", "Yesterday", "3 days ago", "Last week"])
+        XCTAssertEqual(result.sections[0].urls.map(\.lastPathComponent), ["15.05.00 both.png"])
+        XCTAssertTrue(result.sections[0].isToday)
+        XCTAssertFalse(result.sections[1].isToday)
+        XCTAssertEqual(result.sections[1].urls.map(\.lastPathComponent), ["18.00.00 iphone.mp4"])
+    }
 }

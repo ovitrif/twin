@@ -28,10 +28,54 @@ struct SavedCapture {
     var thumbnail: NSImage?
 }
 
+/// Captures grouped into a relative day section (`Today`, `Yesterday`, `2 days ago`, `Last week`, …)
+struct CaptureDaySection: Equatable {
+    let id: String
+    let title: String
+    let isToday: Bool
+    let urls: [URL]
+}
+
+/// Persists capture file paths the user archived/hid from Recent captures without
+/// deleting the underlying files on disk.
+final class CaptureArchiveStore {
+    private let defaults: UserDefaults
+    private let key = "archivedCapturePaths"
+    private let maxEntries = 500
+    private var orderedPaths: [String]
+    private(set) var archivedPaths: Set<String>
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let saved = defaults.stringArray(forKey: key) ?? []
+        self.orderedPaths = saved
+        self.archivedPaths = Set(saved)
+    }
+
+    func contains(_ url: URL) -> Bool {
+        archivedPaths.contains(url.standardizedFileURL.path)
+    }
+
+    func archive(_ url: URL) {
+        let path = url.standardizedFileURL.path
+        guard !archivedPaths.contains(path) else { return }
+        orderedPaths.append(path)
+        if orderedPaths.count > maxEntries {
+            let overflow = orderedPaths.count - maxEntries
+            let dropped = orderedPaths.prefix(overflow)
+            orderedPaths.removeFirst(overflow)
+            for item in dropped { archivedPaths.remove(item) }
+        }
+        archivedPaths.insert(path)
+        defaults.set(orderedPaths, forKey: key)
+    }
+}
+
 /// Takes screenshots and records the window's phones. Call it from the main
 /// thread; frames are composed and encoded on its own queue.
 final class Capturer {
     var settings = CaptureSettings.load() { didSet { settings.save() } }
+    let archiveStore = CaptureArchiveStore()
     /// What the bar's Shot and Record take
     var target: CaptureTarget = .both { didSet { if oldValue != target { onChange?() } } }
 
@@ -307,6 +351,109 @@ final class Capturer {
             Self.recordDownloadsIfApplicable(settings.folder, granted: true)
         }
         return result
+    }
+
+    func recentGrouped(limit: Int = 40, now: Date = Date()) -> (sections: [CaptureDaySection], permissionDenied: Bool) {
+        let result = Self.groupedCaptures(
+            in: settings.folder,
+            ignored: archiveStore.archivedPaths,
+            limit: limit,
+            now: now
+        )
+        if result.permissionDenied {
+            Self.recordDownloadsIfApplicable(settings.folder, granted: false)
+        } else if FileManager.default.fileExists(atPath: settings.folder.path) {
+            Self.recordDownloadsIfApplicable(settings.folder, granted: true)
+        }
+        return result
+    }
+
+    func archiveCapture(_ url: URL) {
+        archiveStore.archive(url)
+    }
+
+    private static func parseDayFolder(_ name: String, calendar: Calendar) -> Date? {
+        let parts = name.split(separator: "-")
+        guard parts.count == 3,
+              let year = Int(parts[0]),
+              let month = Int(parts[1]),
+              let day = Int(parts[2]) else { return nil }
+        return calendar.date(from: DateComponents(year: year, month: month, day: day))
+    }
+
+    static func dayBucket(for date: Date, relativeTo now: Date, calendar: Calendar = .current) -> (id: String, title: String, isToday: Bool) {
+        let startItem = calendar.startOfDay(for: date)
+        let startNow = calendar.startOfDay(for: now)
+        let days = calendar.dateComponents([.day], from: startItem, to: startNow).day ?? 0
+        switch days {
+        case ...0: return ("today", "Today", true)
+        case 1: return ("yesterday", "Yesterday", false)
+        case 2...6: return ("days-\(days)", "\(days) days ago", false)
+        case 7...13: return ("last-week", "Last week", false)
+        case 14...20: return ("weeks-2", "2 weeks ago", false)
+        case 21...29: return ("weeks-3", "3 weeks ago", false)
+        default: return ("older", "Older", false)
+        }
+    }
+
+    static func groupedCaptures(
+        in folder: URL,
+        ignored: Set<String> = [],
+        limit: Int = 40,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> (sections: [CaptureDaySection], permissionDenied: Bool) {
+        let fm = FileManager.default
+        let entries: [URL]
+        do {
+            entries = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey])
+        } catch {
+            return ([], PermissionStateStore.isPermissionDenied(error))
+        }
+        let days = entries
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+
+        var items: [(url: URL, modDate: Date, dayDate: Date)] = []
+        for dayDir in days.prefix(30) {
+            let folderDay = Self.parseDayFolder(dayDir.lastPathComponent, calendar: calendar)
+            let children = (try? fm.contentsOfDirectory(at: dayDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+            for item in children where ["png", "mp4"].contains(item.pathExtension.lowercased()) {
+                if ignored.contains(item.standardizedFileURL.path) { continue }
+                let mod = (try? item.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                items.append((item, mod, folderDay ?? mod))
+            }
+            if items.count >= limit * 2 { break }
+        }
+
+        items.sort {
+            if $0.dayDate != $1.dayDate { return $0.dayDate > $1.dayDate }
+            return $0.modDate > $1.modDate
+        }
+
+        var sections: [CaptureDaySection] = []
+        var bucketIndex: [String: Int] = [:]
+        for entry in items.prefix(limit) {
+            let bucket = dayBucket(for: entry.dayDate, relativeTo: now, calendar: calendar)
+            if let idx = bucketIndex[bucket.id] {
+                let existing = sections[idx]
+                sections[idx] = CaptureDaySection(
+                    id: existing.id,
+                    title: existing.title,
+                    isToday: existing.isToday,
+                    urls: existing.urls + [entry.url]
+                )
+            } else {
+                bucketIndex[bucket.id] = sections.count
+                sections.append(CaptureDaySection(
+                    id: bucket.id,
+                    title: bucket.title,
+                    isToday: bucket.isToday,
+                    urls: [entry.url]
+                ))
+            }
+        }
+        return (sections, false)
     }
 
     private static func recordDownloadsIfApplicable(_ folder: URL, granted: Bool) {
