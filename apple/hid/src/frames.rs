@@ -96,9 +96,77 @@ impl ExtendedSeq {
     }
 }
 
+/// True when a (possibly compound) RTCP datagram carries a BYE (PT 203),
+/// meaning the phone ended its media stream.
+pub fn has_rtcp_bye(buf: &[u8]) -> bool {
+    const PT_BYE: u8 = 203;
+    let mut off = 0;
+    while off + 4 <= buf.len() {
+        if buf[off] >> 6 != 2 {
+            break;
+        }
+        let pt = buf[off + 1];
+        let len_words = u16::from_be_bytes([buf[off + 2], buf[off + 3]]) as usize;
+        let pkt_len = (len_words + 1) * 4;
+        if off + pkt_len > buf.len() {
+            break;
+        }
+        if pt == PT_BYE {
+            return true;
+        }
+        off += pkt_len;
+    }
+    false
+}
+
+/// Spots when `HevcDepacketizer` stops emitting bytes while RTP packets keep
+/// arriving (for example after a lost packet or sequence jump below its
+/// 128-packet reorder cap, which on a mostly-static phone screen can stall).
+#[derive(Debug, Default)]
+pub struct DepacketizerWatch {
+    stalled_since: Option<std::time::Instant>,
+}
+
+impl DepacketizerWatch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn reset(&mut self) {
+        self.stalled_since = None;
+    }
+
+    /// Records whether an incoming RTP packet produced depacketized bytes.
+    /// Returns `true` once packets have arrived across at least `timeout`
+    /// with zero output, signalling that the depacketizer should be reset.
+    pub fn observe(
+        &mut self,
+        produced_output: bool,
+        now: std::time::Instant,
+        timeout: std::time::Duration,
+    ) -> bool {
+        if produced_output {
+            self.stalled_since = None;
+            return false;
+        }
+        match self.stalled_since {
+            None => {
+                self.stalled_since = Some(now);
+                false
+            }
+            Some(since) if now.saturating_duration_since(since) >= timeout => {
+                self.stalled_since = None;
+                true
+            }
+            Some(_) => false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
 
     fn nal(kind: u8, body: &[u8]) -> Vec<u8> {
         let mut v = vec![0, 0, 0, 1, kind << 1, 1];
@@ -141,5 +209,49 @@ mod tests {
         assert_eq!(seq.update(0), 65_536);
         assert_eq!(seq.update(65_533), 65_536); // late, from before the wrap
         assert_eq!(seq.update(2), 65_538);
+    }
+
+    #[test]
+    fn rtcp_bye_is_detected_in_single_and_compound_packets() {
+        // Single BYE (V=2, SC=1, PT=203, len=1 word -> 8 bytes)
+        let bye = [0x81, 203, 0, 1, 0x11, 0x22, 0x33, 0x44];
+        assert!(has_rtcp_bye(&bye));
+
+        // Compound RR (8 bytes) + BYE (8 bytes)
+        let mut compound = vec![0x80, 201, 0, 1, 0xaa, 0xbb, 0xcc, 0xdd];
+        compound.extend_from_slice(&bye);
+        assert!(has_rtcp_bye(&compound));
+
+        // Non-BYE compound (RR + SDES)
+        let non_bye = [
+            0x80, 201, 0, 1, 0, 0, 0, 0, // RR
+            0x81, 202, 0, 1, 0, 0, 0, 0, // SDES
+        ];
+        assert!(!has_rtcp_bye(&non_bye));
+
+        // Truncated or wrong-version packets never panic or falsely match
+        assert!(!has_rtcp_bye(&[]));
+        assert!(!has_rtcp_bye(&[0x81, 203, 0, 5, 0, 0, 0, 0]));
+        assert!(!has_rtcp_bye(&[0x41, 203, 0, 1, 0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn depacketizer_watch_trips_only_when_empty_output_persists_past_timeout() {
+        let mut watch = DepacketizerWatch::new();
+        let t0 = Instant::now();
+        let timeout = Duration::from_millis(300);
+
+        // Short burst of FU fragments below timeout does not trip
+        assert!(!watch.observe(false, t0, timeout));
+        assert!(!watch.observe(false, t0 + Duration::from_millis(100), timeout));
+        // Emitting output clears the stall timer
+        assert!(!watch.observe(true, t0 + Duration::from_millis(120), timeout));
+
+        // Lost packet stalls output past timeout -> trips once and resets
+        let t1 = t0 + Duration::from_millis(200);
+        assert!(!watch.observe(false, t1, timeout));
+        assert!(!watch.observe(false, t1 + Duration::from_millis(299), timeout));
+        assert!(watch.observe(false, t1 + Duration::from_millis(300), timeout));
+        assert!(!watch.observe(false, t1 + Duration::from_millis(301), timeout));
     }
 }

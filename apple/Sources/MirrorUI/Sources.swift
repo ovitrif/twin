@@ -301,6 +301,119 @@ final class MJPEGSource: NSObject, FrameSource, URLSessionDataDelegate {
     }
 }
 
+/// Watches a Device Hub video stream for silent stalls where iOS stops sending
+/// video frames (for example after an auto-lock/unlock) while CoreDevice HID
+/// stays open and accepts input.
+///
+/// Recovery probes with a keyframe request (RTCP PLI+FIR) before restarting so
+/// an idle or static healthy screen is never interrupted unnecessarily.
+struct VideoLiveness {
+    struct Action: Equatable {
+        var requestKeyframe = false
+        var restartReason: String?
+    }
+
+    let inputProbeDelay: TimeInterval
+    let staleSilenceThreshold: TimeInterval
+    let idleProbeDelay: TimeInterval
+    let probeGrace: TimeInterval
+    let undecodableTimeout: TimeInterval
+
+    private(set) var sessionReadyAt: TimeInterval?
+    private(set) var lastFrameAt: TimeInterval?
+    private(set) var firstInputAt: TimeInterval?
+    private(set) var inputCount = 0
+    private(set) var strongInput = false
+    private(set) var probedAt: TimeInterval?
+    private(set) var undecodableSince: TimeInterval?
+
+    init(inputProbeDelay: TimeInterval = 1.5,
+         staleSilenceThreshold: TimeInterval = 65,
+         idleProbeDelay: TimeInterval = 90,
+         probeGrace: TimeInterval = 2.5,
+         undecodableTimeout: TimeInterval = 3.0) {
+        self.inputProbeDelay = inputProbeDelay
+        self.staleSilenceThreshold = staleSilenceThreshold
+        self.idleProbeDelay = idleProbeDelay
+        self.probeGrace = probeGrace
+        self.undecodableTimeout = undecodableTimeout
+    }
+
+    mutating func resetForSession() {
+        sessionReadyAt = nil
+        lastFrameAt = nil
+        firstInputAt = nil
+        inputCount = 0
+        strongInput = false
+        probedAt = nil
+        undecodableSince = nil
+    }
+
+    mutating func noteReady(at now: TimeInterval) {
+        sessionReadyAt = now
+    }
+
+    mutating func noteFrame(at now: TimeInterval) {
+        lastFrameAt = now
+        firstInputAt = nil
+        inputCount = 0
+        strongInput = false
+        probedAt = nil
+        undecodableSince = nil
+    }
+
+    mutating func noteUndecodableUnit(at now: TimeInterval) -> Action {
+        if undecodableSince == nil { undecodableSince = now }
+        if let since = undecodableSince, now - since >= undecodableTimeout {
+            undecodableSince = now
+            return Action(requestKeyframe: true, restartReason: "undecodable video units")
+        }
+        return Action(requestKeyframe: true)
+    }
+
+    mutating func noteInput(strong: Bool, at now: TimeInterval) {
+        guard sessionReadyAt != nil else { return }
+        if firstInputAt == nil { firstInputAt = now }
+        inputCount += 1
+        let stale = lastFrameAt.map { now - $0 >= staleSilenceThreshold } ?? true
+        if strong || inputCount >= 2 || stale { strongInput = true }
+    }
+
+    mutating func tick(at now: TimeInterval) -> Action {
+        guard sessionReadyAt != nil else { return Action() }
+        if let since = undecodableSince, now - since >= undecodableTimeout {
+            undecodableSince = now
+            return Action(requestKeyframe: true, restartReason: "undecodable video units")
+        }
+        if let probed = probedAt {
+            guard now - probed >= probeGrace else { return Action() }
+            probedAt = nil
+            if firstInputAt != nil {
+                firstInputAt = nil
+                if strongInput {
+                    inputCount = 0
+                    strongInput = false
+                    return Action(restartReason: "no video after input")
+                }
+                // Keep `inputCount == 1` so a second tap without frames escalates immediately
+                return Action()
+            }
+            // Clear `lastFrameAt` so a sleeping phone with zero frames never loops idle restarts
+            lastFrameAt = nil
+            return Action(restartReason: "video stream went silent")
+        }
+        if let inputAt = firstInputAt, now - inputAt >= inputProbeDelay {
+            probedAt = now
+            return Action(requestKeyframe: true)
+        }
+        if let frameAt = lastFrameAt, now - frameAt >= idleProbeDelay {
+            probedAt = now
+            return Action(requestKeyframe: true)
+        }
+        return Action()
+    }
+}
+
 /// The iPhone's screen through `dmb-hid --video`: the Device Hub stream,
 /// which leaves the phone's status bar alone, unlike the capture path above.
 final class DeviceHubSource: FrameSource {
@@ -309,32 +422,83 @@ final class DeviceHubSource: FrameSource {
     var onDisconnected: (() -> Void)?
     /// The screen's size in pixels; the stream pads it
     var onScreenSize: ((CGSize) -> Void)?
+    /// Video stopped arriving while the session stayed open; caller should restart `dmb-hid`
+    var onVideoStall: ((String) -> Void)?
     let hid: HIDInput
     private let assemblerLock = NSLock()
     private let assembler = HEVCAssembler()
+    private let livenessLock = NSLock()
+    private var liveness = VideoLiveness()
+    private var livenessTimer: Timer?
+    private var stopped = false
 
     init(hid: HIDInput) { self.hid = hid }
 
+    deinit { livenessTimer?.invalidate() }
+
     func start() {
+        stopped = false
         onStatus?("Connecting to the iPhone…")
         hid.onScreenSize = { [weak self] in self?.onScreenSize?($0) }
         hid.onLocked = { [weak self] in self?.onStatus?("Unlock the iPhone to see it") }
         hid.onWaitingForUSB = { [weak self] in self?.onStatus?("Waiting for the iPhone (allow USB on Mac)…") }
         hid.onWillStart = { [weak self] in
             self?.assemblerLock.withLock { self?.assembler.reset() }
+            self?.livenessLock.withLock { self?.liveness.resetForSession() }
+        }
+        hid.onStreamReady = { [weak self] in
+            self?.livenessLock.withLock { self?.liveness.noteReady(at: ProcessInfo.processInfo.systemUptime) }
+        }
+        hid.onInputActivity = { [weak self] strong in
+            self?.livenessLock.withLock {
+                self?.liveness.noteInput(strong: strong, at: ProcessInfo.processInfo.systemUptime)
+            }
         }
         hid.onDisconnected = { [weak self] in
             self?.assemblerLock.withLock { self?.assembler.reset() }
+            self?.livenessLock.withLock { self?.liveness.resetForSession() }
             self?.onDisconnected?()
         }
         hid.onVideoFrame = { [weak self] unit in
-            guard let self,
-                  let sample = self.assemblerLock.withLock({ self.assembler.sampleBuffer(accessUnit: unit) })
-            else { return }
+            guard let self else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            guard let sample = self.assemblerLock.withLock({ self.assembler.sampleBuffer(accessUnit: unit) }) else {
+                let action = self.livenessLock.withLock { self.liveness.noteUndecodableUnit(at: now) }
+                self.apply(action)
+                return
+            }
+            self.livenessLock.withLock { self.liveness.noteFrame(at: now) }
             self.onFrame?(sample)
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.stopped else { return }
+            self.livenessTimer?.invalidate()
+            self.livenessTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                guard let self, !self.stopped else { return }
+                let action = self.livenessLock.withLock {
+                    self.liveness.tick(at: ProcessInfo.processInfo.systemUptime)
+                }
+                self.apply(action)
+            }
         }
         do { try hid.start() } catch { onStatus?("Cannot start dmb-hid: \(error)") }
     }
 
-    func stop() { hid.stop() }
+    private func apply(_ action: VideoLiveness.Action) {
+        guard action.requestKeyframe || action.restartReason != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.stopped else { return }
+            if action.requestKeyframe { self.hid.requestKeyframe() }
+            if let reason = action.restartReason { self.onVideoStall?(reason) }
+        }
+    }
+
+    func stop() {
+        stopped = true
+        DispatchQueue.main.async { [weak self] in
+            self?.livenessTimer?.invalidate()
+            self?.livenessTimer = nil
+        }
+        hid.stop()
+    }
 }

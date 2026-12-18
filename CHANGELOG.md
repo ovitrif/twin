@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add per-capture Archive (hide from Recent captures without deleting files), compact icon-only row actions, and Today-first grouping with a "Show earlier" toggle and relative day headings (`Today`, `Yesterday`, `N days ago`, `Last week`).
 
 ### Fixed
+- Automatically probe and restart a stalled iPhone Device Hub video stream (such as after auto-lock/unlock when touches keep working on a frozen screen) and reset `dmb-hid` across RTP stream/SSRC resets, reorder stalls, and RTCP BYE.
 - Add an adaptive tinted scrim behind Twin Mirror's Liquid Glass capture bar, popovers, and saved toast so text and controls stay readable over bright windows and colorful icons.
 - Move bundled `platform-tools` text files out of `Contents/Helpers/` so `Twin.app` code signing succeeds cleanly and passes strict bundle verification, and declare `NSDownloadsFolderUsageDescription` on `Twin Mirror.app`.
 

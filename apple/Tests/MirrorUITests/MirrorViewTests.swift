@@ -116,13 +116,20 @@ private func frame(_ width: Int, _ height: Int) -> CMSampleBuffer {
     #expect(view.display.autoresizingMask == [.layerWidthSizable, .layerHeightSizable])
 }
 
-@MainActor @Test func keyFrameRequestsComeAtMostTwiceASecond() throws {
+@MainActor @Test func keyFrameRequestsComeAtMostTwiceASecond() async throws {
     let script = FileManager.default.temporaryDirectory.appendingPathComponent("dmb-hid-\(UUID()).sh")
     let log = script.appendingPathExtension("log")
     try "#!/bin/sh\necho ready\ncat > '\(log.path)'\n".write(to: script, atomically: true, encoding: .utf8)
     chmod(script.path, 0o755)
     let hid = HIDInput(helper: script, udid: "TEST")
+    var ready = false
+    hid.onReady = { ready = true }
     try hid.start()
+    let deadline = Date().addingTimeInterval(3)
+    while !ready && Date() < deadline {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(ready)
     hid.requestKeyframe()
     hid.requestKeyframe()
     hid.stop()
@@ -253,4 +260,39 @@ private func frame(_ width: Int, _ height: Int) -> CMSampleBuffer {
     #expect(HIDInput.startupAction(forError: "error: no display service: screen size timed out", displayRetries: 10) == .retryTransient)
     #expect(HIDInput.startupAction(forError: "error: no display service: ServiceNotFound", displayRetries: 0) == .retryDisplayService)
     #expect(HIDInput.startupAction(forError: "error: no display service: ServiceNotFound", displayRetries: 10) == .fallback)
+}
+
+@MainActor @Test func hidInputReportsLockedStatusWhenReconnectHitsPasswordProtectedAfterReady() async throws {
+    let script = FileManager.default.temporaryDirectory.appendingPathComponent("dmb-hid-lock-\(UUID()).sh")
+    let countFile = script.appendingPathExtension("count")
+    let body = """
+    #!/bin/sh
+    if [ ! -f '\(countFile.path)' ]; then
+        echo 1 > '\(countFile.path)'
+        echo ready
+        cat > /dev/null
+    else
+        echo "error: CoreDevice: PasswordProtected"
+        exit 1
+    fi
+    """
+    try body.write(to: script, atomically: true, encoding: .utf8)
+    chmod(script.path, 0o755)
+    let hid = HIDInput(helper: script, udid: "TEST")
+    var readyCount = 0
+    var lockedCount = 0
+    hid.onReady = { readyCount += 1 }
+    hid.onLocked = { lockedCount += 1 }
+    try hid.start()
+    let waitFor: (@escaping () -> Bool) async throws -> Void = { condition in
+        let deadline = Date().addingTimeInterval(5)
+        while !condition() && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+    }
+    try await waitFor { readyCount == 1 }
+    hid.restart(reason: "no video after input")
+    try await waitFor { lockedCount >= 1 }
+    hid.stop()
+    #expect(lockedCount >= 1)
 }

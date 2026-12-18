@@ -68,6 +68,11 @@ final class HIDInput: InputSink {
     var onDisconnected: (() -> Void)?
     /// Runs right before a fresh `dmb-hid` process launches, so the video assembler can drop old parameter sets
     var onWillStart: (() -> Void)?
+    /// Internal stream-layer hook fired alongside `onReady`, so `DeviceHubSource` never clobbers `onReady`
+    var onStreamReady: (() -> Void)?
+    /// Fired when input is sent to the phone (`true` for swipes/scrolls/keys/buttons, `false` for a single tap)
+    var onInputActivity: ((Bool) -> Void)?
+    private var touchMoved = false
     /// Tries left while the phone has not listed its display service yet
     private var displayRetries = 0
     private var everReady = false
@@ -96,6 +101,7 @@ final class HIDInput: InputSink {
                 if line == "ready" {
                     self.everReady = true
                     self.disconnected = false
+                    self.onStreamReady?()
                     self.onReady?()
                 } else if line.hasPrefix("screen "), case let parts = line.split(separator: " "), parts.count == 3,
                           let w = Double(parts[1]), let h = Double(parts[2]) {
@@ -165,6 +171,18 @@ final class HIDInput: InputSink {
                     }
                     self.restarting = false
                     if !intentionalRestart {
+                        switch Self.startupAction(forError: self.lastError, displayRetries: 0) {
+                        case .locked:
+                            self.onLocked?()
+                            self.retry()
+                            return
+                        case .waitingForUSB:
+                            self.onWaitingForUSB?()
+                            self.retry()
+                            return
+                        default:
+                            break
+                        }
                         self.onError?("input session ended (\(ended.terminationStatus)), reconnecting")
                     }
                     try? self.start()
@@ -179,11 +197,11 @@ final class HIDInput: InputSink {
 
     /// Cleanly stops the current `dmb-hid` process and lets `terminationHandler`
     /// start a fresh session (at most once every 5 s), recovering from a stalled video stream
-    func restart() {
+    func restart(reason: String = "video decode stalled") {
         guard !stopping, !restarting, Date().timeIntervalSince(lastRestart) >= 5 else { return }
         lastRestart = Date()
         restarting = true
-        onError?("video decode stalled, restarting iPhone session")
+        onError?("\(reason), restarting iPhone session")
         guard let current = process, current.isRunning else {
             restarting = false
             try? start()
@@ -272,8 +290,18 @@ final class HIDInput: InputSink {
     func touch(_ phase: TouchPhase, at point: CGPoint) {
         // A press lifts a scroll's finger first, so the scroll's pause never
         // lifts the press
-        if phase == .down { endScroll() }
+        if phase == .down {
+            touchMoved = false
+            endScroll()
+        } else if phase == .move {
+            touchMoved = true
+        }
         sendTouch(phase, at: point)
+        if phase == .up {
+            let moved = touchMoved
+            touchMoved = false
+            if process?.isRunning == true { onInputActivity?(moved) }
+        }
     }
 
     private func sendTouch(_ phase: TouchPhase, at point: CGPoint) {
@@ -297,6 +325,7 @@ final class HIDInput: InputSink {
             guard hypot(scrollPending.dx, scrollPending.dy) >= 0.015 else { return }
             scrollPoint = point
             sendTouch(.down, at: point)
+            if process?.isRunning == true { onInputActivity?(true) }
             moveScroll(by: scrollPending)
             scrollPending = .zero
         } else {
@@ -322,9 +351,18 @@ final class HIDInput: InputSink {
         sendTouch(.move, at: p)
     }
 
-    func type(_ text: String) { send(["text": text]) }
-    func key(_ usage: Int) { send(["key": usage]) }
-    func button(_ name: String) { send(["button": name]) }
+    func type(_ text: String) {
+        send(["text": text])
+        if process?.isRunning == true { onInputActivity?(true) }
+    }
+    func key(_ usage: Int) {
+        send(["key": usage])
+        if process?.isRunning == true { onInputActivity?(true) }
+    }
+    func button(_ name: String) {
+        send(["button": name])
+        if process?.isRunning == true { onInputActivity?(true) }
+    }
 }
 
 /// WebDriverAgent, for phones before iOS 27: each touch goes as one gesture

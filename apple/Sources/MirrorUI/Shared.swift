@@ -63,6 +63,12 @@ func deviceHub(helper: URL, udid: String, view: MirrorView,
             hid?.restart()
         }
     }
+    hub.onVideoStall = { [weak hid, weak view] reason in
+        DispatchQueue.main.async {
+            view?.clear()
+            hid?.restart(reason: reason)
+        }
+    }
     hid.onFailed = { [weak view] in
         view?.resetForCapture()
         onFailed()

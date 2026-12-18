@@ -504,9 +504,9 @@ fn spawn_video(
             }
         }
     });
-    let live = (video.clone(), peer.clone());
+    let live = (video.clone(), peer.clone(), ended.clone());
     tokio::spawn(async move {
-        let (video, peer) = live;
+        let (video, peer, ended) = live;
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
             let p = peer.lock().await;
@@ -515,34 +515,62 @@ fn spawn_video(
                     idevice::core_device::build_liveness(our_ssrc, "dmb", &[report_block(&p)]);
                 let port = p.port;
                 drop(p);
-                let _ = video.send_to(port, packet).await;
+                if video.send_to(port, packet).await.is_err() {
+                    ended.notify_one();
+                    break;
+                }
             }
         }
     });
     tokio::spawn(async move {
+        const REORDER_STALL_TIMEOUT: Duration = Duration::from_millis(300);
         let mut depacketizer = idevice::core_device::HevcDepacketizer::new();
         let mut units = frames::AccessUnits::new();
+        let mut watch = frames::DepacketizerWatch::new();
         let mut asked = false;
         let mut dropped = false;
         while let Ok(datagram) = video.recv().await {
             if idevice::core_device::is_rtcp(&datagram.data) {
+                if frames::has_rtcp_bye(&datagram.data) {
+                    break;
+                }
                 continue;
             }
             let Some(packet) = idevice::core_device::RtpPacket::parse(&datagram.data) else {
                 continue;
             };
-            {
+            let ssrc_changed = {
                 let mut p = peer.lock().await;
+                let changed = p.ssrc != 0 && p.ssrc != packet.ssrc;
+                if changed {
+                    p.sequence = frames::ExtendedSeq::default();
+                }
                 p.port = datagram.source_port;
                 p.ssrc = packet.ssrc;
                 p.highest_seq = p.sequence.update(packet.sequence_number);
+                changed
+            };
+            if ssrc_changed {
+                depacketizer = idevice::core_device::HevcDepacketizer::new();
+                units = frames::AccessUnits::new();
+                watch.reset();
+                asked = false;
             }
             if !asked {
                 asked = true;
                 let _ = request_keyframe(&video, &peer, our_ssrc).await;
             }
+            let now = std::time::Instant::now();
             depacketizer.push(packet.sequence_number, packet.timestamp, packet.payload);
-            let output = depacketizer.take_output();
+            let mut output = depacketizer.take_output();
+            if watch.observe(!output.is_empty(), now, REORDER_STALL_TIMEOUT) {
+                depacketizer = idevice::core_device::HevcDepacketizer::new();
+                units = frames::AccessUnits::new();
+                depacketizer.push(packet.sequence_number, packet.timestamp, packet.payload);
+                output = depacketizer.take_output();
+                let _ = watch.observe(!output.is_empty(), now, REORDER_STALL_TIMEOUT);
+                let _ = request_keyframe(&video, &peer, our_ssrc).await;
+            }
             for unit in units.push(packet.sequence_number, packet.marker, &output) {
                 match tx.try_send(unit) {
                     Ok(()) => {}
